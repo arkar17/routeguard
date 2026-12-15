@@ -6,8 +6,6 @@ import { defineConfig } from 'vite'
 // proxies it to Django; provider credentials never reach the frontend.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // MapLibre GL alone is ~1 MB minified (~280 KB gzip); the default 500 KB warning is noise here.
-  build: { chunkSizeWarningLimit: 1600 },
   server: {
     proxy: {
       '/api': {
