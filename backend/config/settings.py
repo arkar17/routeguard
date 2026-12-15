@@ -79,6 +79,7 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "UNAUTHENTICATED_USER": None,
+    "EXCEPTION_HANDLER": "routing.api.errors.api_exception_handler",
 }
 
 LANGUAGE_CODE = "en-us"
@@ -97,4 +98,12 @@ LOGGING = {
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": "INFO"},
+    # httpx logs full request URLs (including the provider key) at INFO. Never enable.
+    "loggers": {
+        "httpx": {"level": "WARNING"},
+        "httpcore": {"level": "WARNING"},
+    },
 }
+
+# Abuse protection for endpoints that spend provider quota (in-memory, per client IP).
+REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {"geocode": "60/min", "plan": "10/min"}

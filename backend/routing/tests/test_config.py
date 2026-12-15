@@ -10,7 +10,9 @@ def test_timezone_is_utc():
 
 
 def test_no_database_or_auth_apps():
-    assert settings.DATABASES == {}
+    # Django fills an empty DATABASES with its "dummy" backend once connections are touched.
+    engines = {db.get("ENGINE") for db in settings.DATABASES.values()}
+    assert engines <= {"django.db.backends.dummy"}
     assert "django.contrib.admin" not in settings.INSTALLED_APPS
     assert "django.contrib.auth" not in settings.INSTALLED_APPS
 
