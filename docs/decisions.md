@@ -25,6 +25,9 @@ Status values: **Proposed** means it needs engineering review. **Accepted** mean
 | D-19 | No database, no auth apps; DEBUG-only throwaway SECRET_KEY | Accepted (G1) |
 | D-20 | Origin time zone from coordinates (tzfpy), shown and overridable | Accepted (G2) |
 | D-21 | Map container layout and lazy-loaded map chunk | Accepted (G2) |
+| D-22 | Weather variables, units and forecast matching | Accepted (G3) |
+| D-23 | Risk, missing weather, exposure, eligibility and ranking | Accepted (G3) |
+| D-24 | Weather request budget and batching | Accepted (G3) |
 
 ---
 
@@ -178,4 +181,62 @@ OpenFreeMap "positron", a light style that makes risk colours stand out. No key 
   - If validation fails, the route keeps **labelled** approximate average-speed timing (`timing_source`).
 - Where several breakpoints share one distance, the **latest** time is used. This also guarantees the formula never divides by zero.
 - The destination ETA equals departure plus `travelTimeInSeconds`. The live check matched TomTom's `arrivalTime` to 0 s on all three routes.
+
+### D-22 Weather variables, units and forecast matching (G3)
+- **Source:** Open-Meteo `/v1/forecast`, `hourly=wind_speed_10m,wind_gusts_10m,rain,showers,snowfall`, `timezone=GMT`, `timeformat=unixtime`, and an explicit `start_hour`/`end_hour` window.
+- **Units:** native units are requested and each location's `hourly_units` is checked. Accepted units and conversions:
+
+| Measure | Source variable(s) | Accepted units | Conversion |
+|---|---|---|---|
+| Sustained wind | `wind_speed_10m` | `km/h`, `mp/h` | mph = km/h ÷ 1.609344 |
+| Liquid rainfall | `rain` + `showers` | `mm`, `inch` | in = mm ÷ 25.4 |
+| Snowfall depth | `snowfall` | `cm`, `inch` | in = cm ÷ 2.54 |
+
+  Any other unit makes that location Unknown.
+- **Semantics:**
+  - `rain` (large-scale) and `showers` (convective) are disjoint liquid amounts, so liquid rainfall is their sum.
+  - `precipitation` is never used, because it also contains snow water equivalent.
+  - `snowfall` is the depth of new snow, not snow depth on the ground.
+  - `wind_gusts_10m` is display-only and never classified.
+- **Wind** is instantaneous. The exact hourly value is used when the ETA falls on the hour; otherwise it is linearly interpolated between the two bracketing valid hours. If either is null, wind is unavailable. It is never extrapolated.
+- **Precipitation** is an accumulation over the preceding hour. A record stamped T covers the right-closed interval (T−1 h, T]. An ETA t uses the first record with T ≥ t, divided by the actual interval length in hours. So 10:30 uses the 11:00 record (10:00–11:00), and exactly 10:00 uses the 10:00 record. Accumulations are never interpolated.
+- **Window:** from floor(earliest ETA) − 1 h to ceil(latest ETA), clipped to now + 15 days. ETAs beyond it are Unknown, not extrapolated.
+- **Nulls** stay None (Unknown) and are never replaced with 0. Negative or non-finite values, misaligned arrays and unordered timestamps reject that location.
+
+### D-23 Risk, missing weather, exposure, eligibility and ranking (G3)
+- **Thresholds** use the assessment bands exactly, on unrounded mph and in/h values, with no epsilon. Wind bands are [lo, hi). Rain Severe includes 1.00 and snow Severe includes 3.0. No Travel is strictly above those.
+- **Cargo rules** use the cargo the user entered, never gross weight, and apply to wind only:
+  - wind ≥ 55 mph → No Travel;
+  - 45–55 mph with cargo > 30,000 lb → No Travel;
+  - 35–45 mph with cargo > 40,000 lb → Severe.
+  Rules are applied with `max()`, so a level never drops.
+- **Combined risk** is max(adjusted wind, rain, snow), with every hazard at that level listed. With incomplete data:
+  - a known No Travel hazard stands, but the checkpoint is still marked incomplete;
+  - otherwise the combined risk is **Unknown**, which is never Low and never numeric. The worst known level is kept for display only.
+- **Exposure:** each checkpoint's midpoint-attributed distance goes to exactly one category (Low … No Travel, or Unknown). Categories sum to the route length, and residues below 1 µm are set to 0.
+  - Average risk = Σ(level × distance) ÷ length, computed only when weather is complete; otherwise it is null.
+  - Coverage = complete-weather distance ÷ length.
+- **Eligibility** requires all of:
+  - truck-compatible travel-mode sections, with none unsupported or unknown;
+  - cargo within the reference vehicle;
+  - provider timing (approximate ETAs are excluded, a conservative choice of ours);
+  - complete weather;
+  - no No Travel distance.
+  Every failing reason is returned. Eligible does not mean safe: Severe routes can be eligible, and the UI states the residual risk.
+- **Ranking** sorts eligible routes ascending by (Severe metres, High metres, average risk, duration s, provider index). It has no weights. The provider index only breaks exact ties.
+  - The explanation names the first criterion that separates the winner from the runner-up, and why the fastest route lost when it did.
+  - With no eligible route, `recommended_route_id` is null and the reasons are listed.
+
+### D-24 Weather request budget and batching (G3)
+- **Deduplication:** forecast locations are deduplicated by exact coordinates at 1e-6° (about 0.1 m), so no spatial approximation error is introduced. All routes share the origin and destination.
+- **Batching:** batches of 100 locations per GET request (verified fine; 1,000 gave HTTP 414), with at most 2 batches in flight.
+- **Timeouts and retries:**
+  - timeout 12 s per request (4 s connect);
+  - one retry for 5xx, timeouts and connection errors;
+  - for 429, one retry only if `Retry-After` ≤ 2 s;
+  - other 4xx are not retried.
+- **Budget:** 1,200 locations per trip, which covers three coast-to-coast routes at 10 mi (about 900). Above the budget the plan is returned without weather and with an explicit limitation. The selected interval is never changed silently.
+- **Request size:** 5 variables over the trip window only (a Chicago–Nashville trip is 11 hours, not 16 days). Open-Meteo bills more than 10 variables or more than 2 weeks as several calls, so each request stays well inside one call per location by those rules. How multi-location requests count against the quota is still undocumented.
+- **Caching:** none. Forecasts are fetched per plan and not persisted.
+- **Failure handling:** a weather failure never discards the routes. Weather status becomes `partial` or `unavailable`, the affected checkpoints are Unknown, and no route can be recommended without complete weather.
 

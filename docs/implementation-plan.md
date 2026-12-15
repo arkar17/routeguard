@@ -59,8 +59,11 @@ Schedule across the 4 days:
 | G0 | 11:33–11:42 | ~10 min |
 | G0.1-A | 12:14–12:16 | ~2 min |
 | G0.1-B + G1 | 12:20–12:29 | ~9 min (shell timer) |
-| G2 | 12:30–(commit) | ~14 min (shell timer), including live E2E and the R-04 fix |
+| G2 | 12:30–12:44 | ~14 min (shell timer), including live E2E and the R-04 fix |
+| G3 | 13:28–(commit) | ~15 min (shell timer), including live weather E2E |
+| **Measured agent total** | | **~50 min** |
 
-- Not measured: the user's own time on account sign-up, key handling and reviews. Count it separately.
-- Remaining budget: **about 15.2 h**, less the user's unmeasured time. G2–G6 plus buffer are planned at 14.5 h. Deployment, GitHub submission and the Loom recording fit in G6 and the buffer.
+- Correction: the G2 entry stated "about 15.2 h remaining", which counted part of G0 twice. Summing the rows above gives about 50 min of measured agent time.
+- **Not measured:** the user's own time (account sign-up, key handling, reading briefs, reviews). It is unknown, so the remaining budget is **at most about 15.2 h** (16 h − 50 min), minus that unmeasured time. It is not an exact figure.
+- G4–G6 plus deployment, submission and the Loom recording remain.
 

@@ -75,7 +75,7 @@ All times are ISO-8601 UTC (`Z`). Distances are in miles and durations in second
                      "confidence": 1.0, "timezone": "America/Chicago" } ] }
 ```
 
-### 4.2 `POST /api/trips/plan` (implemented in G2; weather in G3)
+### 4.2 `POST /api/trips/plan` (routing G2, weather and recommendation G3)
 
 Request:
 
@@ -134,6 +134,37 @@ Response (abridged):
                                    "is_destination": false, "attributed_distance_m": 20116.8 }, … ] } ],
   "disclaimer": "Truck routing uses TomTom restriction data … not a guarantee of legal compliance." }
 ```
+
+**G3 additions** (the weather is analysed in the same request; no new endpoint):
+
+```json
+checkpoint += { "segment": { "start_m": 0.0, "end_m": 20116.8, "vertex_range": [1, 152],
+                             "start": [lon, lat], "end": [lon, lat] },
+                "weather": { "wind_speed_mph": 7.27, "wind_gust_mph": 12.3, "rain_inches_per_hour": 0.0,
+                             "snowfall_inches_per_hour": 0.0, "complete": true, "missing": [],
+                             "match": { "wind_method": "interpolated", "wind_times": ["…15:00Z", "…16:00Z"],
+                                        "precipitation_interval": ["…15:00Z", "…16:00Z"] } },
+                "risk": { "wind_base": "low", "wind": "low", "rain": "low", "snow": "low", "combined": "low",
+                          "worst_known": "low", "dominant_hazards": ["wind","rain","snow"],
+                          "cargo_escalated": false, "escalation_reason": null } }
+route += { "risk_summary": { "distance_m": { "low": …, "moderate": 0, "high": 0, "severe": 0, "no_travel": 0, "unknown": 0 },
+                             "distance_miles": {…}, "incomplete_weather_m": 0, "weather_coverage": 1.0,
+                             "worst_known_risk": "low", "average_risk": 0.0, "checkpoint_counts": {…},
+                             "high_or_worse_hazard_checkpoints": { "wind": 0, "rain": 0, "snow": 0 } },
+           "eligibility": { "eligible": true, "reasons": [ { "code": "NO_TRAVEL_WEATHER", "message": "…" } ], "rank": 1 },
+           "is_recommended": true }
+top   += { "weather_status": "complete | partial | unavailable",
+           "weather": { "provider": "Weather data by Open-Meteo.com (CC BY 4.0)", "retrieved_at": "…Z",
+                        "forecast_window": ["…13:00Z", "…23:00Z"], "unique_locations": 58,
+                        "checkpoints_analysed": 62, "http_requests": 1, "units": { "wind": "mph", "rain": "in/h", "snowfall": "in/h" } },
+           "recommendation": { "status": "recommended | none_eligible", "route_id": "route-1",
+                               "ranking": ["route-1", "route-3", "route-2"], "explanation": "…", "criteria": [ … ] },
+           "recommended_route_id": "route-1", "timings_ms": { "routing": …, "checkpoints": …, "weather_and_risk": …, "total": … } }
+```
+
+- `combined` is `"unknown"` when weather is incomplete, unless a known hazard is No Travel.
+- `average_risk` is null unless weather coverage is complete.
+- Semantics are in decisions D-22 to D-24.
 
 ### 4.3 `POST /api/weather/corridor`
 

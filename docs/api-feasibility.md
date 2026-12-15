@@ -183,6 +183,8 @@ Sources:
   - **1,000 points over GET: HTTP 414 URI Too Large**
   - **1,000 points over POST (form-encoded): OK**
 - The coordinates returned are snapped to the model grid (requested 41.88, −87.63 → returned 41.8795, −87.6497).
+- G3 (2026-12-15): in a multi-location response, the **first object has no `location_id`** and every later object carries its 0-based request index (`1`, `2`, …). RouteGuard maps by that index and also checks that the grid cell is within 0.5° of the requested point.
+- `start_hour` outside the provider range returns HTTP 400 with `{"error":true,"reason":"Parameter 'start_hour' is out of allowed range from … to …"}`. The range was about 92 days back to about 16 days ahead.
 
 ### From the docs
 
@@ -191,7 +193,7 @@ Sources:
 | Time semantics | `rain`, `showers`, `snowfall`, `precipitation`: **sum over the preceding hour**, so the 14:00 value covers 13:00–14:00. `wind_speed_10m`: **instantaneous** at the timestamp. `wind_gusts_10m`: maximum over the preceding hour |
 | Rain vs showers | `rain` is large-scale precipitation and `showers` is convective. Both are liquid. `precipitation` is the total of rain, showers and snow (as water equivalent) |
 | Snowfall | Native unit is cm of snow. "For the water equivalent in millimeter, divide by 7". The rule needs snow *depth* per hour, which is what `snowfall` gives |
-| Unit conversions (exact) | 1 in = 25.4 mm = 2.54 cm. 1 mph = 1.609344 km/h. We request mph and inch directly (verified). Provider output is rounded (e.g. `0.882` in), and this is documented as a limitation |
+| Unit conversions (exact) | 1 in = 25.4 mm = 2.54 cm. 1 mph = 1.609344 km/h. **G3 implementation requests native units** (no unit parameters) and converts in the backend from each response's `hourly_units`: `km/h`, `mm`, `cm` (verified live 2026-12-15). Any other unit string rejects that location (Unknown), never guessed. This avoids relying on the undocumented behaviour that `precipitation_unit` also changes snowfall |
 | Time parameters | `timezone=GMT` with `timeformat=unixtime` makes UTC matching trivial. `start_hour` / `end_hour` (`yyyy-mm-ddThh:mm`) select an exact window. `forecast_hours` / `past_hours` count from the current hour. `past_days` goes up to 92 |
 | Models | The default `best_match` (`auto`) uses NOAA RRFS in North America, on top of GFS, ICON and IFS. GFS/RRFS resolution is 3–25 km, updated hourly. HRRR is listed as being discontinued |
 | Quotas (free) | Non-commercial only. < 600 calls/min, 5,000/h, 10,000/day, 300,000/month, per IP. A request with > 10 variables, or > 2 weeks for one location, counts as several calls. **How multi-location requests are counted is not documented.** We assume the worst case and cache aggressively |

@@ -23,8 +23,8 @@ Built for the Spotter AI Full Stack Developer assessment.
 | G0 Requirements and API feasibility | Done |
 | G0.1 TomTom live validation | Done. Truck routing returns 3 distinct routes with cumulative timing |
 | G1 Foundation | Done. Health endpoint, app shell, CI |
-| **G2 Routing and checkpoints** | **Done.** Location search, truck routes, checkpoints with ETAs, route map |
-| G3 Weather, risk and recommendation | Next |
+| G2 Routing and checkpoints | Done. Location search, truck routes, checkpoints with ETAs, route map |
+| **G3 Weather, risk and recommendation** | **Done.** Checkpoint forecasts, risk levels, exposure miles, eligibility, recommended route |
 | G4 Core UI | Planned |
 | G5 Corridor heatmap and slider | Planned |
 | G6 Hardening, deploy and walkthrough | Planned |
@@ -119,7 +119,7 @@ CI (`.github/workflows/ci.yml`) runs the same steps. It needs no TomTom credenti
 |--------|------|-------------|
 | GET | `/api/health` | Liveness: `{"status":"ok","service":"routeguard-api"}`. No external calls |
 | GET | `/api/geocode?q=` | TomTom location search: normalized candidates with time zones (60/min per IP) |
-| POST | `/api/trips/plan` | Truck routes with checkpoints, ETAs and attributed distances (10/min per IP) |
+| POST | `/api/trips/plan` | Truck routes with checkpoints and ETAs, checkpoint weather risk, exposure miles, eligibility and the recommendation (10/min per IP) |
 
 Contracts, limits and error codes are in [docs/architecture.md](docs/architecture.md#4-api-contracts). `/api/weather/corridor` is planned for G5.
 
@@ -130,7 +130,20 @@ Contracts, limits and error codes are in [docs/architecture.md](docs/architectur
   - TomTom receives `vehicleWeight` = empty weight + cargo, in kg.
   - Risk rules always use the cargo weight you enter.
   - Overweight loads are flagged, never clamped.
-- **Wind** uses sustained 10 m wind speed. Rain and snow use preceding-hour totals. All times are handled in UTC internally.
+- **Weather (Open-Meteo):**
+  - Sustained 10 m wind is interpolated to each checkpoint ETA.
+  - Rain (rain + showers) and snowfall are taken from the hourly accumulation interval that contains the ETA.
+  - Native units (km/h, mm, cm) are converted exactly, and all times are UTC.
+  - Gusts are shown but not classified.
+- **Risk:**
+  - Assessment thresholds and cargo rules, applied to the cargo weight you enter.
+  - Checkpoint risk = worst of wind, rain and snow.
+  - Missing weather is **Unknown, never Low**.
+- **Recommendation:**
+  - Ranks only eligible routes, by fewest Severe miles, then fewest High miles, then lowest distance-weighted average risk, then shortest time.
+  - Ineligible routes: truck compatibility not confirmed, overweight, approximate ETAs, incomplete weather, or any No Travel checkpoint.
+  - "Recommended" is not "safe". Forecasts are uncertain, and checkpoints every 10–50 mi can miss localised hazards.
+- **Open-Meteo licence:** the free API is non-commercial. Whether a public demo qualifies is unresolved.
 - **TomTom Evaluation key:** quotas, expiry and terms for public hosting or third-party basemaps are not yet confirmed (see `docs/api-feasibility.md` §C-T).
 - **ETAs** interpolate TomTom's traffic-aware cumulative `progress` breakpoints. The destination ETA matches TomTom's arrival time exactly. Driver hours-of-service breaks are not modelled.
 - **Departure** is entered in the origin's local time. DST gap and overlap times are rejected, never shifted.
