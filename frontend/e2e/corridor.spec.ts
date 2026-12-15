@@ -115,7 +115,8 @@ test('G5-1: corridor loads after analysis; slider and layers change only the hea
   await page.getByRole('article', { name: 'Route A' }).getByRole('button', { name: /Route A/ }).first().click()
   await slider.fill('12')
   expect(await page.locator('#route-comparison').innerText()).toBe(recommendation)
-  expect((await renderedRisks(page)).sort()).toEqual(risksBefore)
+  // Map rendering is asynchronous after the route clicks: poll the same assertion.
+  await expect.poll(async () => (await renderedRisks(page)).sort()).toEqual(risksBefore)
   expect(apiRequests).toEqual(['/api/trips/plan', '/api/weather/corridor'])
   expect(calls).toHaveLength(1)
   expect(await page.evaluate((m) => m === window.__routeguardMap, map)).toBe(true)

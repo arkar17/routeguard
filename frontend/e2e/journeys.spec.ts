@@ -158,8 +158,11 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
     await expect(page.getByText('Recommended route')).toBeVisible()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBe(0)
-    // Both boxes are read in one evaluation, in page coordinates: on phones the app
+    // Wait for both regions (the map chunk loads lazily), then read both boxes in one
+    // evaluation, in page coordinates: on phones the app
     // smooth-scrolls to the results, and two separate boundingBox() calls could straddle it.
+    await expect(page.getByRole('region', { name: 'Route map' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Route comparison' })).toBeVisible()
     const { map, results } = await page.evaluate(() => {
       const box = (el: Element | null) => {
         if (!el) return null
