@@ -49,7 +49,7 @@ Evaluation weights: 40% routing/weather/risk/recommendation logic, 40% UI/map/he
 | FR-14 | Checkpoints coloured by combined risk. A popup shows ETA, wind, rain, snow, each risk and any cargo escalation |
 | FR-15 | Per-route summary: distance, duration, arrival, miles by level, eligibility and reasons |
 | FR-16 | Weather heatmap over the trip corridor for one selected forecast hour |
-| FR-17 | Forecast slider from 0 to 48 h (49 hourly frames) relative to the departure hour. It drives FR-16 with no new network request per movement |
+| FR-17 | Forecast slider from 0 to 48 h (49 hourly frames). G5 (D-27): hour 0 is the current forecast hour, with a jump to departure when it is in range. It drives FR-16 with no new network request per movement |
 | FR-18 | Clear error states for geocoding failure, no route, provider failure, rate limiting and partial weather coverage |
 | FR-19 | Visible attribution for TomTom, Open-Meteo (CC BY 4.0) and basemap / OpenStreetMap |
 

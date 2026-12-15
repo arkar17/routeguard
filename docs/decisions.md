@@ -16,7 +16,7 @@ Status values: **Proposed** means it needs engineering review. **Accepted** mean
 | D-10 | Imperial units requested from Open-Meteo | Proposed |
 | D-11 | Geocoding disambiguation | Proposed |
 | D-12 | No database. In-process cache only | Proposed |
-| D-13 | Heatmap = grid cells coloured by value, not a density heatmap | Proposed |
+| D-13 | Heatmap = grid cells coloured by value, not a density heatmap | Accepted (G5) |
 | D-14 | Slider = all 49 frames fetched once and recoloured with feature-state | Proposed |
 | D-15 | Basemap = OpenFreeMap | Proposed |
 | D-16 | Open-Meteo free tier for the demo | **Proposed, needs approval** |
@@ -30,6 +30,8 @@ Status values: **Proposed** means it needs engineering review. **Accepted** mean
 | D-24 | Weather request budget and batching | Accepted (G3) |
 | D-25 | Demonstration mode through the real engine | Accepted (G4) |
 | D-26 | Dashboard layout, tokens and verification approach | Accepted (G4) |
+| D-27 | Corridor sampling and forecast reference time | Accepted (G5) |
+| D-28 | Corridor data contract, rendering and request budget | Accepted (G5) |
 
 ---
 
@@ -117,9 +119,7 @@ Miles are attributed to each checkpoint by midpoint segmentation. Ties are compa
 
 ### D-12 No database
 - The app is stateless.
-- Django's local-memory cache holds:
-  - Geocode results for 24 h
-  - Open-Meteo responses keyed by rounded coordinate (0.05°) and UTC hour window, for 30 min
+- Status as of G5: the planned caching of geocode results and Open-Meteo responses was **not implemented**. No provider responses are cached until the provider terms allow it. Django's local-memory cache is used only by the per-IP throttles.
 - `django.contrib.admin`, auth and sessions are not installed. SQLite is not needed at all.
 
 ### D-13 Heatmap rendering
@@ -288,4 +288,57 @@ OpenFreeMap "positron", a light style that makes risk colours stand out. No key 
   | JS heap | 33 MB |
 
 - **Production follow-up (G6):** HTTP compression, and possibly geometry simplification that keeps the risk-segment boundaries.
+
+### D-27 Corridor sampling and forecast reference time (G5)
+- **Hour 0** is the current UTC hour when the corridor is requested, giving frames 0–48 (49 frames). This replaces the G0 plan, which used the departure hour.
+  - The G5 brief recommends this policy, and it keeps the view within the most reliable part of the forecast.
+  - The timeline offers "Departure (+N h)" when the departure falls inside the view, and says so when it doesn't.
+  - The forecast reference time, the retrieval time and the selected frame time are separate fields. Open-Meteo returns no model initialisation time, so none is shown.
+- **Grid:** square cells measured in km, not degrees, so the cells don't stretch with latitude. The corridor half-width is 1.5 cells.
+  - Cells are 25 km to start, close to the model grid (about 10–25 km), so finer cells would add requests without adding information.
+  - Cell size grows adaptively up to 120 km, so the count stays ≤ 300 (hard maximum 600).
+  - The actual resolution is shown in the UI and returned in the response.
+- **Rejected inputs:** polar, antimeridian-crossing and over-5,000 km corridors are rejected explicitly rather than producing distorted cells. The contiguous US fits comfortably.
+- **Limitation:** cells near a route's far edge may be partly outside the corridor width. The corridor is a visual context band, not a buffer guarantee.
+
+### D-28 Corridor data contract, rendering and request budget (G5)
+- **Contract:** cell polygons are sent once, plus cell-major arrays of 49 values per variable, with `null` for missing values.
+  - Risk is computed on the backend for every cell and hour with the same `match_forecast` and `assess_checkpoint` used for route risk. Thresholds, cargo escalation, rain + showers, snowfall depth (cm → in) and the Unknown policy are therefore identical.
+  - The client never sends weather or risk values.
+- **Rendering:** fill colours come from JavaScript-computed feature-state over fixed scales.
+  - Risk uses the risk palette.
+  - Wind, rain and snow use their own fixed scales, anchored on the assessment thresholds and never rescaled per hour.
+  - Unknown is grey with a dashed outline.
+  - A slider move touches only feature-state, with no `setData` and no network request.
+  - The heatmap sits below every route, checkpoint and marker layer, and clicking a cell does nothing if a route or checkpoint is under the pointer.
+- **Data flow:** a separate TanStack query, keyed by mode and trip id (or demo scenario), runs after the route analysis.
+  - A superseded request is aborted, and a late response can only fill its own key.
+  - There are no automatic retries or refetches on focus or reconnect; retrying is manual.
+  - Corridor data is shown only when its `mode` matches the displayed plan.
+- **Request budget (live Chicago–Nashville):** 214 locations, 5 hourly variables (the shared client also fetches gusts, which are not returned), 50 hours, and 3 HTTP requests (100 + 100 + 14).
+  - Open-Meteo's accounting for multi-location requests is not verified. Conservatively, assume each location counts as one call, so one corridor costs about 214 calls.
+  - The 6/min per-IP throttle and the 600-cell maximum bound the cost.
+- **Retention:** the server keeps no persistent cache. In the browser, corridor data is held in memory only while the trip is displayed, and released 5 minutes after it stops being used.
+  - The provider-terms review (D-16) must cover this in-memory display retention as well.
+- **Playback:** optional, implemented as a single timer.
+  - It stops at +48 h, stops on manual input, new data or unmount, and is disabled under reduced motion.
+  - It never makes requests.
+- **Measured (local, one machine; not a performance guarantee):**
+
+  | Measure | Live Chicago–Nashville | Demo (mixed-risk) |
+  |---|---|---|
+  | Cells × hours | 214 × 49 | 201 × 49 |
+  | Backend: sampling | 5.5 ms | 2.4 ms |
+  | Backend: weather fetch | 1,287 ms (3 Open-Meteo requests) | 17 ms (synthetic) |
+  | Backend: risk for all cell-hours | 44 ms | 51 ms |
+  | Backend: total | 1,336 ms | 70 ms |
+  | Response size | 222 KB (24.9 KB gzip) | 227 KB (10.8 KB gzip) |
+  | Heatmap shown after the response | 16 ms | — |
+  | Slider change: feature-state update | 0.1 ms | 0.1 ms |
+  | Slider change: input to painted frame | ≤ 33 ms (two animation frames) | — |
+  | JS heap after the live journey | 46.9 MB | — |
+
+- **Bundles:** initial JS 301 KB (93.5 KB gzip), lazy map chunk 1.1 MB (306 KB gzip).
+- **Not measured:** sustained frames per second while scrubbing, so no FPS figure is claimed.
+- **Not enabled:** HTTP compression (deferred to G6).
 

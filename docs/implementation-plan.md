@@ -62,10 +62,11 @@ Schedule across the 4 days:
 | G2 | 14:07–14:21 (local) | ~14 min (shell timer), including live E2E and the R-04 fix |
 | G3 | 14:32–14:46 (local) | ~14 min (shell timer), including live weather E2E and docs |
 | G4 | 14:53–15:09 (local) | ~16 min (shell timer, to the docs commit), including browser tests, screenshots and one live regression |
-| **Measured agent total** | | **~65 min** |
+| G5 | 15:28–15:51 (local) | ~22 min (shell timer, to the docs commit), including one live corridor verification and headed screenshots |
+| **Measured agent total** | | **~87 min** |
 
-- Clock times for G2–G4 are taken from the shell-timer start stamps. Earlier rows were logged by hand and only their durations should be relied on.
-- Correction: the G2 entry stated "about 15.2 h remaining", which counted part of G0 twice. Summing the rows above gives about 65 min of measured agent time.
-- **Not measured:** the user's own time (account sign-up, key handling, reading briefs, reviews). It is unknown, so the remaining budget is **at most about 14.9 h** (16 h − 65 min), minus that unmeasured time. It is not an exact figure.
-- G5–G6 plus deployment, submission and the Loom recording remain.
+- Clock times for G2–G5 are taken from the shell-timer start stamps. Earlier rows were logged by hand and only their durations should be relied on.
+- Correction: the G2 entry stated "about 15.2 h remaining", which counted part of G0 twice. Summing the rows above gives about 87 min of measured agent time.
+- **Not measured:** the user's own time (account sign-up, key handling, reading briefs, reviews). It is unknown, so the remaining budget is **at most about 14.6 h** (16 h − 87 min), minus that unmeasured time. It is not an exact figure.
+- G6 (hardening, deployment, walkthrough), submission and the Loom recording remain.
 

@@ -25,8 +25,8 @@ Built for the Spotter AI Full Stack Developer assessment.
 | G1 Foundation | Done. Health endpoint, app shell, CI |
 | G2 Routing and checkpoints | Done. Location search, truck routes, checkpoints with ETAs, route map |
 | G3 Weather, risk and recommendation | Done. Checkpoint forecasts, risk levels, exposure miles, eligibility, recommended route |
-| **G4 Professional UI and demo scenario** | **Done.** Responsive dashboard, map and checkpoint details, labelled demo, browser tests |
-| G5 Corridor heatmap and slider | Planned |
+| G4 Professional UI and demo scenario | Done. Responsive dashboard, map and checkpoint details, labelled demo, browser tests |
+| **G5 Corridor heatmap and slider** | **Done.** Corridor weather grid, 0–48 h timeline, risk/wind/rain/snow layers |
 | G6 Hardening, deploy and walkthrough | Planned |
 
 What works today:
@@ -37,7 +37,19 @@ What works today:
 - Get weather risk per checkpoint and per route (miles at each level), eligibility, and a recommended route with a plain-language reason.
 - Open **Demo scenario** in the header to see every risk level, a cargo escalation, an ineligible route and a "no recommended route" case.
 
-**Not yet built (G5):** the corridor weather heatmap and its 0–48 h forecast slider. That area is shown as a disabled placeholder.
+- Explore the **corridor forecast** under the map: weather across the trip corridor at any hour from +0 to +48 h, as combined risk, sustained wind (mph), rainfall (in/h) or snowfall (in/h).
+
+### Corridor forecast vs route risk
+- **Two separate questions:**
+  - **Route risk:** weather at each checkpoint's own ETA. It decides exposure miles, eligibility and the recommendation.
+  - **Corridor forecast:** weather across the whole corridor at one selected hour.
+- **The slider changes only the corridor view.** It never changes the departure, ETAs, checkpoint risk, eligibility or the recommendation, and it makes no requests. To change the departure or cargo, run a new analysis.
+- **Hour 0:** the current UTC hour when the corridor loaded. Times are shown in the origin's time zone. "Departure (+N h)" jumps to your departure if it falls inside the 48 h view.
+- **Sampling:**
+  - Square cells of 25 km (larger for long trips, as shown in the UI), kept when within 1.5 cells of any route. The live Chicago–Nashville corridor is 214 cells.
+  - Each cell is one model forecast point, not a roadside reading.
+  - Missing data is grey with a dashed outline and is never shown as Low.
+- **Loading:** the corridor loads separately after the route results, so a corridor failure never affects them; retry it from the timeline.
 
 ### Interface
 - **Layout:**
@@ -53,6 +65,7 @@ What works today:
 ### Demonstration mode
 - `GET /api/demo/scenario?name=mixed-risk|no-eligible-route` feeds original synthetic routes and weather through the **same** pipeline as live planning: checkpoints, ETA matching, thresholds, cargo rules, exposure, eligibility and ranking. Nothing is hard-coded.
 - It makes no TomTom or Open-Meteo calls; only basemap tiles are loaded.
+- Its corridor timeline uses simulated weather that changes hour by hour: a storm band sweeps the corridor outside the trip window, so the routes' own ETA risks stay exactly as designed.
 - Every view is labelled **"Simulated Data — Demonstration Only"**. The route geometry is illustrative, not navigation guidance.
 - It is never used as a fallback for live planning. Use "Return to live planning" to leave it.
 
@@ -145,8 +158,10 @@ CI (`.github/workflows/ci.yml`) runs the backend and frontend checks above (not 
 | GET | `/api/geocode?q=` | TomTom location search: normalized candidates with time zones (60/min per IP) |
 | POST | `/api/trips/plan` | Truck routes with checkpoints and ETAs, checkpoint weather risk, exposure miles, eligibility and the recommendation (10/min per IP) |
 | GET | `/api/demo/scenario?name=` | Labelled synthetic scenario through the real engine; no provider calls (30/min per IP) |
+| POST | `/api/weather/corridor` | 0–48 h corridor forecast for plan geometry: cells, hourly wind/rain/snow and risk (≤ 3 routes, ≤ 600 KB, 6/min per IP) |
+| GET | `/api/demo/corridor?name=` | Simulated corridor forecast for a demo scenario; no provider calls |
 
-Contracts, limits and error codes are in [docs/architecture.md](docs/architecture.md#4-api-contracts). `/api/weather/corridor` is planned for G5.
+Contracts, limits and error codes are in [docs/architecture.md](docs/architecture.md#4-api-contracts).
 
 ## Key assumptions and limitations
 
@@ -168,6 +183,12 @@ Contracts, limits and error codes are in [docs/architecture.md](docs/architectur
   - Ranks only eligible routes, by fewest Severe miles, then fewest High miles, then lowest distance-weighted average risk, then shortest time.
   - Ineligible routes: truck compatibility not confirmed, overweight, approximate ETAs, incomplete weather, or any No Travel checkpoint.
   - "Recommended" is not "safe". Forecasts are uncertain, and checkpoints every 10–50 mi can miss localised hazards.
+- **Corridor forecast:**
+  - It is an approximation drawn as flat model-grid cells; nothing is interpolated between samples.
+  - It covers the next 48 h only.
+  - Forecasts are uncertain.
+  - One corridor is about 200–300 Open-Meteo locations. How Open-Meteo counts multi-location requests toward quota is not verified.
+- **Decision support, not a guarantee:** RouteGuard is a decision-support prototype, not a guarantee of safe travel.
 - **Open-Meteo licence:** the free API is non-commercial. Whether a public demo qualifies is unresolved.
 - **TomTom Evaluation key:** quotas, expiry and terms for public hosting or third-party basemaps are not yet confirmed (see `docs/api-feasibility.md` §C-T).
 - **ETAs** interpolate TomTom's traffic-aware cumulative `progress` breakpoints. The destination ETA matches TomTom's arrival time exactly. Driver hours-of-service breaks are not modelled.

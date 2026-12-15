@@ -174,28 +174,44 @@ top   += { "weather_status": "complete | partial | unavailable",
 - An unknown `name` returns 400 `validation_error`.
 - Throttled to 30 requests per minute.
 
-### 4.3 `POST /api/weather/corridor`
+### 4.3 `POST /api/weather/corridor` (G5, implemented)
 
-Request:
-
-```json
-{ "routes": [[[lng, lat], …], …], "start_time": "2026-12-16T14:00:00Z", "cargo_weight_lb": 42000 }
-```
-
-- The client sends the simplified route geometry it received from the plan response. That keeps the server stateless.
-- `start_time` is the departure time floored to the hour.
-
-Response `200`:
+Request (stateless; geometry comes from the plan response, so no new routing call is made):
 
 ```json
-{ "start_time": "…", "hours": 49, "cell_size_deg": 0.25,
-  "cells": [ { "id": 0, "lat": 41.75, "lng": -87.5 }, … ],
-  "frames": { "wind_mph": [[…N…] ×49], "rain_in": [...], "snow_in": [...],
-              "level": [[0..5 per cell] ×49] },          // 0 = no data
-  "valid_hours": 49 }
+{ "routes": [{ "coordinates": [[lon, lat], …] }, …], "load_weight_lb": 20000 }
 ```
 
-Arrays are flat and frame-major. About 600 cells × 49 hours × 4 fields is roughly 120k numbers, around 400 KB of JSON or under 100 KB gzipped, so it is acceptable without a binary format.
+- **Limits:**
+  - 1–3 routes, each with 2–5,000 finite [lon, lat] points.
+  - Cargo 0–200,000 lb.
+  - Body ≤ 600 KB, otherwise 413.
+  - 6 requests per minute per IP.
+  - Polar (beyond ±75°), antimeridian-crossing, over-5,000 km and over-budget corridors are rejected with 422 `corridor_unsupported`.
+  - All of these checks run before any Open-Meteo call.
+- **Client thinning:** the frontend thins each route to ≤ 2,000 points before sending.
+
+Response `200` (abridged):
+
+```json
+{ "mode": "live", "forecast_reference_at": "2026-12-15T08:00:00Z", "retrieved_at": "…Z",
+  "forecast_hours": [0, …, 48], "frame_times": ["…Z" ×49], "weather_status": "complete",
+  "units": {"wind": "mph", "rain": "in/h", "snow": "in/h"},
+  "sampling": {"cell_count": 214, "grid_resolution_km": 25.0, "corridor_half_width_km": 37.5, "method": "…"},
+  "request": {"locations": 214, "variables": 5, "hours_requested": 50, "http_requests": 3},
+  "geometry": {"type": "FeatureCollection", "features": [{"id": 0, "properties": {"cell_id": "r178c-312"}, "geometry": {"type": "Polygon", …}}, …]},
+  "cells": [{"id": "r178c-312", "center": [lon, lat], "wind_mph": [×49], "rain_in_per_hour": [×49],
+             "snow_in_per_hour": [×49], "risk": [0–4 or null ×49]}, …],
+  "warnings": [], "attribution": "Weather data by Open-Meteo.com (CC BY 4.0)", "timings_ms": {…} }
+```
+
+- **Layout:** geometry is sent once. Each feature's `id` is its index into `cells`, and each per-cell array is aligned with `forecast_hours`.
+- **Missing data:** `null` means unavailable, never zero. A `risk` of `null` is Unknown.
+- **Time fields:** `forecast_reference_at` is hour 0, and it is not a model run time; Open-Meteo does not return one. `retrieved_at` is the fetch time, and it is `null` for simulated data.
+- **Errors:**
+  - If every location fails upstream, the endpoint returns a sanitized, retryable 503: `weather_unavailable`, with a rate-limit message when relevant.
+  - A partial failure returns 200 with `weather_status: "partial"`; the affected cells are Unknown.
+- **Demo endpoint:** `GET /api/demo/corridor?name=` has the same shape, with `mode: "demo"` and simulated weather. It makes no provider calls.
 
 ### 4.4 Error envelope
 
@@ -222,9 +238,12 @@ Arrays are flat and frame-major. About 600 cells × 49 hours × 4 fields is roug
 |--------|--------|
 | `routes` (FeatureCollection, `promoteId: "id"`) | `routes-casing`, `routes-line`. Selected and recommended state comes from feature-state width and colour |
 | `checkpoints` | `checkpoints-circle`, coloured by `combined` via a `match` expression, plus a hover popup |
-| `corridor` (cell polygons, `promoteId: "id"`) | `corridor-fill`. Colour comes from `['feature-state','v']` with a `step` / `match` per variable |
+| `corridor` (cell polygons, numeric feature `id`) | `corridor-fill` (colour from `['feature-state','color']`, computed in JS from fixed scales) and `corridor-unknown` (dashed outline where `feature-state.unknown`). Added first, so every route, checkpoint and marker layer is drawn above it |
 
-- **ForecastSlider.** Range 0–48. `onInput` stores the frame index in a ref, and a coalesced `requestAnimationFrame` applies `setFeatureState` for every cell (D-14). The label shows absolute UTC and local time.
+- **ForecastTimeline (G5).**
+  - A native range input from 0 to 48. Each change applies `setFeatureState` to every cell: measured at 0.1 ms for 214 cells, and repainted within two animation frames (about 33 ms), so no extra coalescing is needed.
+  - The label shows the hour offset and the actual time in the origin zone.
+  - Controls: layer choice, visibility, opacity, and bounded playback (D-28).
 - **RouteList and RouteSummary.** Recommended badge, ineligible reasons, and miles-by-level bar.
 - **Attribution.** MapLibre's attribution control is extended with TomTom and Open-Meteo.
 - **State.** Plan result from TanStack Query. Selected route and frame index in local React state. No global store.
@@ -245,24 +264,31 @@ Arrays are flat and frame-major. About 600 cells × 49 hours × 4 fields is roug
 
 | | Route risk (checkpoints) | Corridor weather (heatmap) |
 |-|--------------------------|---------------------------|
-| Time basis | **Each checkpoint's own ETA** | **One selected hour** (departure + slider offset), the same for all cells |
+| Time basis | **Each checkpoint's own ETA** | **One selected hour** (hour 0 = current UTC hour when loaded, + slider offset; D-27), the same for all cells |
 | Purpose | Decide and recommend | Understand the weather evolving around the trip |
 | Drives recommendation | Yes | No |
 
-The UI labels the heatmap "Forecast at 16 Dec 18:00 UTC (+4 h)" so it can't be mistaken for route risk. The checkpoint popup states its ETA-specific hour.
+The timeline shows "Forecast hour +N h" with the actual time in the origin zone, and states that route risk uses each checkpoint's ETA. The cell popup says it is not checkpoint ETA risk. The checkpoint legend reads "Checkpoint risk at ETA".
 
-### Corridor sampling
+### Corridor sampling (implemented in G5, D-27)
 
-1. Take each route's simplified geometry and the corridor half-width H, which defaults to 40 km.
-2. Choose a cell size Δ ∈ {0.1°, 0.2°, 0.25°, 0.5°} as the smallest one that keeps the cell count ≤ 600, the payload and Open-Meteo budget. Δ ≈ 0.1–0.25° is about 10–28 km, close to model resolution (3–25 km), so finer sampling adds no information.
-3. Snap the grid to multiples of Δ, so the same cells recur across requests and the cache can hit. Keep a cell if its centre is within H of any route; point-to-segment distance over a coarse index is enough at this scale, so Shapely isn't needed.
-4. Fetch 49 hours from `start_hour` = the departure hour, through one or two POST requests.
+1. **Grid:** a global grid of square cells measured in km. Rows are latitude bands, and the longitude step is scaled by cos(latitude), so cells stay square at any latitude. Cell ids `r{row}c{col}` are stable for a given resolution.
+2. **Retention:** a cell is kept when its centre is within the half-width H = 1.5 cells of any route segment (37.5 km at 25 km cells). Distance is measured in a local equirectangular projection, accurate well within 1 % at this scale. Because H ≥ one cell, every route point lies inside the corridor.
+3. **Adaptive size:** cells start at 25 km and grow ×1.25 until there are ≤ 300 cells, up to 120 km. Above that, if a hard maximum of 600 cells would be exceeded, the corridor is rejected; route sections are never dropped.
+
+   | Trip (3 routes) | Cells | Cell size |
+   |---|---|---|
+   | Chicago–Nashville (live) | 214 | 25 km |
+   | Dallas–Atlanta | 284 | 31 km |
+   | Los Angeles–New York | 278 | 76 km |
+
+4. **Weather fetch:** one fetch covers 50 hourly values (hour 0 − 1 h through hour 48), with the leading hour giving hour 0 its precipitation interval. It uses the existing Open-Meteo client: batches of 100 locations, 2 concurrent, 12 s timeout, one retry. The response must agree on order and `location_id`.
 
 ### Interpolation assumptions and limitations
 
-- A cell shows the model value at its centre (nearest-grid). There is no IDW or kriging, because the model is already gridded and interpolation would invent detail that isn't there.
+- A cell shows the model value at its centre (nearest-grid), drawn as one flat colour. There is no IDW or kriging, because the model is already gridded and interpolation would invent detail that isn't there. Each value represents a model grid cell, not a roadside reading.
 - Hourly values are not interpolated in time. Rain and snow are sums over the preceding hour. Wind is instantaneous.
-- Cells beyond the forecast horizon show "no data".
+- Missing values show as Unknown or Unavailable: grey with a dashed outline, never zero or Low.
 - The model's limits apply: convective rain placement is uncertain, snowfall comes from precipitation via a fixed ratio, and terrain effects are below grid resolution.
 
 ## 7. Error handling
