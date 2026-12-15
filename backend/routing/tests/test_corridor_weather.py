@@ -251,3 +251,21 @@ def test_demo_route_risk_is_unchanged_by_corridor_weather():
             assert (
                 demo.TRIP_WINDOW_H[0] <= (eta - dep) / timedelta(hours=1) <= demo.TRIP_WINDOW_H[1]
             )
+
+
+@pytest.mark.parametrize("hour_of_day", range(24))
+def test_demo_hours_0_24_48_are_visibly_different(monkeypatch, hour_of_day):
+    """Regression (G6): the synthetic storm used to repeat every 24 h."""
+    from routing.api import views as v
+
+    fixed = datetime(2026, 12, 15, hour_of_day, 20, tzinfo=UTC)
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    monkeypatch.setattr(v, "datetime", FixedDatetime)
+    b = Client().get("/api/demo/corridor", {"name": "mixed-risk"}).json()
+    frames = [tuple(c["risk"][h] for c in b["cells"]) for h in (0, 24, 48)]
+    assert len(set(frames)) == 3

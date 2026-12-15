@@ -167,6 +167,11 @@ def _corridor_response(routes, cargo, client, now, *, mode, attribution):
         exc = CorridorWeatherUnavailable()
         if "weather_rate_limited" in fc.errors:
             exc.detail = "The weather provider's rate limit was reached. Try again shortly."
+        if "weather_budget_exhausted" in fc.errors:
+            exc.detail = (
+                "This server's weather allowance is used up for now. Route results are "
+                "unaffected; try again later."
+            )
         raise exc
     return Response(serialize_corridor(fc, mode=mode, attribution=attribution))
 
@@ -218,3 +223,9 @@ class DemoCorridorView(APIView):
             mode="demo",
             attribution="Simulated weather (demonstration only, not a forecast)",
         )
+
+
+def api_not_found(request, *args, **kwargs):
+    from django.http import JsonResponse
+
+    return JsonResponse({"code": "not_found", "message": "Unknown API endpoint."}, status=404)

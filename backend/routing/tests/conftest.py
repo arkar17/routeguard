@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from routing.api import views
+from routing.services import budget
 from routing.services.openmeteo import OpenMeteoClient
 
 
@@ -15,3 +16,11 @@ def _no_live_weather(monkeypatch):
     monkeypatch.setattr(
         views, "get_weather_client", lambda: OpenMeteoClient(transport=httpx.MockTransport(refuse))
     )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_budgets():
+    """Each test starts with empty server-wide upstream budgets."""
+    budget.reset_all()
+    yield
+    budget.reset_all()

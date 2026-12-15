@@ -85,6 +85,11 @@ def analyse_weather(
                 f"Weather could not be retrieved for {fetched.failed_locations} of "
                 f"{len(locations)} forecast locations. Affected checkpoints are Unknown, not Low."
             )
+        if "weather_budget_exhausted" in fetched.errors:
+            warnings.append(
+                "This server's weather allowance is used up for now, so weather was not "
+                "requested. Try again later, or explore the Demo scenario."
+            )
         if "outside_forecast_horizon" in fetched.errors:
             warnings.append("The trip is beyond the available forecast horizon.")
     except WeatherBudgetExceeded as exc:

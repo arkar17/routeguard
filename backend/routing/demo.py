@@ -98,10 +98,13 @@ def weather_at(zones: Sequence[Zone], lat: float, lon: float) -> Weather:
 
 # The scenario zones are at full strength from 1 h before departure to 9 h after it (the
 # whole trip), so route ETA risk is exactly as designed. Outside that window they fade, and
-# a north-south storm band sweeps west to east every 24 h, so the corridor timeline shows
+# a north-south storm band sweeps west to east every 30 h (not 24 h, so hours 0, 24 and 48
+# never show the same picture), so the corridor timeline shows
 # weather changing over hours 0-48.
 TRIP_WINDOW_H = (-1.0, 9.0)
 STORM_QUIET_H = (-2.0, 10.0)
+STORM_PERIOD_H = 30.0
+STORM_WEST_LON, STORM_SPAN_DEG = -89.2, 4.8  # sweeps -89.2° to -84.4°, always over the corridor
 STORM_BAND: tuple[tuple[float, Weather], ...] = (
     (0.18, (58.0, 0.2, 1.4)),  # core: No Travel wind for any load, High snow
     (0.4, (40.0, 0.3, 0.8)),  # High wind and rain, Moderate snow
@@ -125,7 +128,9 @@ def world_weather(zones: Sequence[Zone], lat: float, lon: float, phase_h: float)
         weather = _blend(CALM, weather, max(0.25, 1 - distance / 12))
     q_lo, q_hi = STORM_QUIET_H
     if (phase_h < q_lo or phase_h > q_hi) and 35.0 <= lat <= 43.5:
-        center = -93.0 + ((phase_h + 48) % 24) * (10 / 24)
+        center = STORM_WEST_LON + ((phase_h + 60) % STORM_PERIOD_H) * (
+            STORM_SPAN_DEG / STORM_PERIOD_H
+        )
         offset = abs(lon - center)
         for reach, band in STORM_BAND:
             if offset <= reach:

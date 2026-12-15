@@ -15,6 +15,8 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 import httpx
 from django.conf import settings
 
+from routing.services.budget import tomtom_budget, upstream_slots
+
 logger = logging.getLogger(__name__)
 
 API_HOST = "https://api.tomtom.com"
@@ -104,9 +106,22 @@ class TomTomClient:
         query = [*params, ("key", self._api_key)]
         last_error: ProviderError | None = None
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            # Every physical attempt (retries included) spends the server-wide budget.
+            if not tomtom_budget(op).try_reserve(1):
+                logger.warning("tomtom %s budget exhausted", op)
+                raise ProviderError(
+                    "provider_budget_exhausted",
+                    "This server's routing allowance is used up for now. Try again later, "
+                    "or explore the Demo scenario, which needs no provider calls.",
+                )
             started = time.monotonic()
             try:
-                response = self._client.get(path, params=query, timeout=timeout)
+                with upstream_slots("tomtom").slot():
+                    response = self._client.get(path, params=query, timeout=timeout)
+            except TimeoutError as exc:
+                raise ProviderError(
+                    "provider_unavailable", "The server is busy. Try again in a moment."
+                ) from exc
             except httpx.TimeoutException:
                 last_error = ProviderError("provider_timeout", "The routing provider timed out.")
                 logger.warning("tomtom %s timeout (attempt %d)", op, attempt)

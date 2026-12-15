@@ -27,6 +27,7 @@ from routing.domain.weather import (
     WeatherDataError,
     convert,
 )
+from routing.services.budget import openmeteo_budget, upstream_slots
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +108,12 @@ class OpenMeteoClient:
             result.errors.append("outside_forecast_horizon")
             return result
         result.window_start, result.window_end = window
+        # Reserve every location before the first call: refuse rather than half-fetch.
+        if not openmeteo_budget().try_reserve(len(locations)):
+            logger.warning("open-meteo budget exhausted (%d locations refused)", len(locations))
+            result.failed_locations = len(locations)
+            result.errors.append("weather_budget_exhausted")
+            return result
 
         batches = [
             list(range(i, min(i + BATCH_SIZE, len(locations))))
@@ -140,9 +147,17 @@ class OpenMeteoClient:
         requests = 0
         error = None
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            # The first attempt was reserved by fetch(); a retry spends budget again.
+            if attempt > 1 and not openmeteo_budget().try_reserve(len(points)):
+                error = "weather_budget_exhausted"
+                break
             requests += 1
             try:
-                response = self._client.get(FORECAST_URL, params=params)
+                with upstream_slots("openmeteo").slot():
+                    response = self._client.get(FORECAST_URL, params=params)
+            except TimeoutError:
+                error = "weather_unavailable"  # server busy: no slot within the wait
+                break
             except httpx.TimeoutException:
                 error = "weather_timeout"
                 continue
