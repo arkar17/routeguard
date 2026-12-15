@@ -36,6 +36,7 @@ Status values: **Proposed** means it needs engineering review. **Accepted** mean
 | D-30 | Server-wide in-process provider budgets and a concurrency cap | Accepted (G6) |
 | D-31 | Single-service production: Django serves the SPA; 1 Gunicorn worker | Accepted (G6) |
 | D-32 | Demo storm on a 30 h cycle | Accepted (G6) |
+| D-33 | Hosted live providers off until permission is confirmed (fail-closed switch) | Accepted (G7) |
 
 ---
 
@@ -384,4 +385,14 @@ OpenFreeMap "positron", a light style that makes risk colours stand out. No key 
 - **Change:** it now sweeps -89.2° to -84.4° over a 30 h cycle, and stays clear of the trip window as before.
 - **Effect on route results:** none. Route risks, the recommendation and the labels are unchanged.
 - **Regression test:** `test_demo_hours_0_24_48_are_visibly_different` covers all 24 hours of the day.
+
+### D-33 Hosted live providers off until permission is confirmed (G7)
+- **Decision:** the account owner chose synthetic-only hosting while TomTom and Open-Meteo permission for a public recruitment demo is unresolved.
+- **Mechanism:** `ROUTEGUARD_LIVE_PROVIDERS=false` is enforced in three places:
+  - a view permission, which runs before throttling
+  - the TomTom client
+  - the Open-Meteo client
+- **Frontend:** `GET /api/capabilities` lets the UI explain the restriction instead of failing silently.
+- **Not a fallback:** demo data is never substituted for live results.
+- **Trade-off:** the hosted app does not meet the live-routing requirement until the switch is turned on. This is reported as a conditional release.
 

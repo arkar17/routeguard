@@ -50,6 +50,29 @@ The terms index page available to us contained no substantive terms text, so the
 | Verified (package metadata) | tzfpy is MIT-licensed. Its boundary data comes from timezone-boundary-builder (ODbL) |
 | Interpretation | RouteGuard uses the data offline and does not redistribute a database. The README attribution covers notice. Whether ODbL share-alike applies to derived lookups only matters if the data is redistributed, which RouteGuard does not do |
 
+## G7 re-check (2026-12-15)
+
+**TomTom** (pricing, API key management, plans and the Freemium FAQ)
+- *Verified:*
+  - Freemium requests beyond the allowance are blocked, not charged.
+  - The "Evaluation" billing type is "for contracted customers: billing based on an evaluation agreement."
+- *Not stated anywhere:*
+  - expiry or production restrictions for an Evaluation-labelled key on a Freemium account
+  - public demos
+  - display on other basemaps
+  - attribution and caching rules
+- *Terms page:* the terms-and-conditions page again showed no readable terms text.
+
+**Open-Meteo** (terms and pricing)
+- *Verified:*
+  - Non-commercial examples: "private or non-profit websites or apps that do not have subscriptions or advertising", personal home automation, public research and educational content.
+  - Commercial examples: subscriptions or advertising, "commercial products or promotional activities", and undisclosed research at commercial entities.
+  - The pricing page separately says "use the free tier for evaluation and prototyping".
+  - Contact for questions: info@open-meteo.com.
+- *Not stated:* recruitment assessments.
+
+**Hosting decision (the account owner's choice, G7):** synthetic-only until permission is confirmed. See [deployment.md](deployment.md). No provider has been contacted.
+
 ## Summary
 
 | Provider | Readiness |

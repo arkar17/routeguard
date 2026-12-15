@@ -1,6 +1,11 @@
 # RouteGuard: Weather-Aware Truck Routing
 
-> **Live demo:** pending (deployment is planned for G7) · **Walkthrough video:** pending
+> **Hosted demo:** pending · **Walkthrough video:** pending
+>
+> **Hosted mode:** the hosted app runs the **Demo scenario only**, because permission to use TomTom and Open-Meteo for a public demo is not yet confirmed.
+> - Live planning is switched off **server-side**; the page explains why.
+> - It works fully when run locally with your own TomTom key (see §7).
+> - The demo uses the same risk engine on clearly labelled **simulated** weather, not real forecasts.
 
 ## 1. Overview
 
@@ -103,9 +108,10 @@ Every variable is listed, without values, in [`backend/.env.example`](backend/.e
 | `TOMTOM_API_KEY` | — | Server-side only. Needed for live planning |
 | `DJANGO_DEBUG` | `false` | `true` for local development |
 | `DJANGO_SECRET_KEY` | — | Required when DEBUG is off: at least 32 random characters |
-| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Explicit host names; `*` is refused in production |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Explicit host names; `*` is refused in production. On Render, the service's own host is added from `RENDER_EXTERNAL_HOSTNAME` |
 | `DJANGO_NUM_PROXIES` | `0` | Trusted proxies for client-IP throttling. 0 ignores `X-Forwarded-For`, so it cannot be spoofed |
 | `DJANGO_SECURE_PROXY_SSL_HEADER`, `DJANGO_SECURE_SSL_REDIRECT` | `false` | HTTPS settings for running behind a TLS proxy |
+| `ROUTEGUARD_LIVE_PROVIDERS` | `true` | `false` turns off live geocoding, routing and weather server-side; only the demo is served |
 | `ROUTEGUARD_RATE_*` | 60, 10, 60, 6 per min | Per-client limits for geocode, plan, demo and corridor |
 | `ROUTEGUARD_TOMTOM_*_PER_DAY` | route 300, geocode 80 | Server-wide daily TomTom budgets |
 | `ROUTEGUARD_OPENMETEO_LOCATIONS_PER_*` | 400/min, 2,500/h, 5,000/day | Server-wide Open-Meteo location budgets |
@@ -268,7 +274,9 @@ The full list is in [docs/decisions.md](docs/decisions.md). The main ones:
 - **Provider permissions for public hosting are not fully confirmed.** See [docs/provider-terms.md](docs/provider-terms.md):
   - The TomTom key is labelled Evaluation.
   - Whether a recruitment demo counts as non-commercial use of Open-Meteo is unconfirmed.
-- **Free hosting** may sleep when idle, so the first request after idle can be slow.
+- **The hosted app is demo-only** until provider permissions are confirmed. Live planning has been verified only locally, against the real providers.
+- **Free hosting cold start:** Render's free instance spins down after 15 minutes without traffic. The next visit takes about a minute to load.
+- **The free instance is small:** 0.1 CPU and 512 MB.
 
 ## 22. Provider attribution
 
