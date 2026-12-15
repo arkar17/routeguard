@@ -16,8 +16,9 @@ import {
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useEffect, useRef, useState } from 'react'
 
-import type { PlanResponse } from '../types/api'
+import type { Checkpoint, PlannedRoute, PlanResponse } from '../types/api'
 import { formatInZone } from '../utils/format'
+import { RISK_ORDER, RISK_STYLE, riskLabel } from '../utils/riskStyle'
 import { routeColor } from '../utils/routeStyle'
 
 setWorkerUrl(workerUrl)
@@ -55,26 +56,72 @@ function routeFeatures(plan: PlanResponse): FeatureCollection<LineString> {
   }
 }
 
+function riskOf(c: Checkpoint) {
+  return c.risk?.combined ?? 'unknown'
+}
+
 function checkpointFeatures(plan: PlanResponse): FeatureCollection<Point> {
   return {
     type: 'FeatureCollection',
-    features: plan.routes.flatMap((route, index) =>
-      route.checkpoints
-        .filter((c) => !c.is_origin && !c.is_destination)
-        .map((c) => ({
-          type: 'Feature' as const,
-          properties: {
-            route_id: route.route_id,
-            route_name: route.name,
-            color: routeColor(index),
-            sequence: c.sequence,
-            distance_miles: c.distance_miles,
-            eta: c.eta,
-          },
-          geometry: { type: 'Point' as const, coordinates: [c.longitude, c.latitude] },
-        })),
+    features: plan.routes.flatMap((route) =>
+      route.checkpoints.map((c) => ({
+        type: 'Feature' as const,
+        properties: {
+          route_id: route.route_id,
+          sequence: c.sequence,
+          risk: riskOf(c),
+          risk_color: RISK_STYLE[riskOf(c)].color,
+        },
+        geometry: { type: 'Point' as const, coordinates: [c.longitude, c.latitude] },
+      })),
     ),
   }
+}
+
+/**
+ * Risk-coloured road stretches for one route: each checkpoint's midpoint-to-midpoint
+ * exposure interval, built from the route geometry (never straight checkpoint links).
+ */
+function riskSegmentFeatures(route: PlannedRoute | undefined): FeatureCollection<LineString> {
+  if (!route || !route.risk_summary) return { type: 'FeatureCollection', features: [] }
+  const coords = route.geometry.coordinates
+  return {
+    type: 'FeatureCollection',
+    features: route.checkpoints.flatMap((c) => {
+      const seg = c.segment
+      if (!seg || seg.end_m - seg.start_m <= 0) return []
+      const line = [seg.start, ...coords.slice(seg.vertex_range[0], seg.vertex_range[1]), seg.end]
+      return [
+        {
+          type: 'Feature' as const,
+          properties: { risk: riskOf(c), risk_color: RISK_STYLE[riskOf(c)].color },
+          geometry: { type: 'LineString' as const, coordinates: line },
+        },
+      ]
+    }),
+  }
+}
+
+function fmt(value: number | null | undefined, digits: number, unit: string): string {
+  return value == null ? 'unavailable' : `${value.toFixed(digits)} ${unit}`
+}
+
+function checkpointPopupLines(c: Checkpoint, zone: string): [string, string][] {
+  const lines: [string, string][] = [
+    ['Distance', `${c.distance_miles.toFixed(1)} mi`],
+    ['ETA', formatInZone(c.eta, zone)],
+  ]
+  if (!c.weather || !c.risk) return [...lines, ['Weather', 'not analysed']]
+  const w = c.weather
+  lines.push(
+    ['Risk', riskLabel(c.risk.combined) + (c.risk.dominant_hazards.length && c.risk.combined !== 'low' ? ` (${c.risk.dominant_hazards.join(', ')})` : '')],
+    ['Sustained wind', fmt(w.wind_speed_mph, 1, 'mph') + (w.wind_gust_mph != null ? `, gusts ${w.wind_gust_mph.toFixed(0)} mph` : '')],
+    ['Rainfall', fmt(w.rain_inches_per_hour, 2, 'in/h')],
+    ['Snowfall', fmt(w.snowfall_inches_per_hour, 2, 'in/h')],
+  )
+  if (c.risk.escalation_reason) lines.push(['Cargo rule', c.risk.escalation_reason])
+  if (!w.complete) lines.push(['Missing data', w.missing.join(', ') + ' (risk not treated as Low)'])
+  return lines
 }
 
 function endpointFeatures(plan: PlanResponse): FeatureCollection<Point> {
@@ -158,6 +205,7 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
     map.on('load', () => {
       map.addSource('routes', { type: 'geojson', data: EMPTY })
       map.addSource('checkpoints', { type: 'geojson', data: EMPTY })
+      map.addSource('risk-segments', { type: 'geojson', data: EMPTY })
       map.addSource('endpoints', { type: 'geojson', data: EMPTY })
       map.addLayer({
         id: 'routes-casing',
@@ -173,16 +221,24 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: { 'line-color': ['get', 'color'], 'line-width': 4, 'line-opacity': 0.9 },
       })
+      // Selected route only: weather risk drawn inside the route's identity-coloured line.
+      map.addLayer({
+        id: 'risk-segments',
+        type: 'line',
+        source: 'risk-segments',
+        layout: { 'line-join': 'round', 'line-cap': 'butt' },
+        paint: { 'line-color': ['get', 'risk_color'], 'line-width': 3.5 },
+      })
       map.addLayer({
         id: 'checkpoints-circle',
         type: 'circle',
         source: 'checkpoints',
         filter: ['==', ['get', 'route_id'], NONE],
         paint: {
-          'circle-radius': 4,
-          'circle-color': '#ffffff',
-          'circle-stroke-color': ['get', 'color'],
-          'circle-stroke-width': 2,
+          'circle-radius': 5.5,
+          'circle-color': ['get', 'risk_color'],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.5,
         },
       })
       map.addLayer({
@@ -205,18 +261,17 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
         const f = e.features?.[0]
         const current = planRef.current
         if (!f || f.geometry.type !== 'Point' || !current) return
-        const p = f.properties
-        new Popup({ closeButton: true, maxWidth: '240px' })
+        // Look the checkpoint up in the typed plan rather than trusting flattened properties.
+        const route = current.routes.find((r) => r.route_id === f.properties.route_id)
+        const cp = route?.checkpoints.find((c) => c.sequence === Number(f.properties.sequence))
+        if (!route || !cp) return
+        const label = cp.is_origin ? ' (origin)' : cp.is_destination ? ' (destination)' : ''
+        new Popup({ closeButton: true, maxWidth: '280px' })
           .setLngLat(f.geometry.coordinates as [number, number])
           .setDOMContent(
             popupContent(
-              [
-                ['Checkpoint', `#${p.sequence}`],
-                ['Distance', `${Number(p.distance_miles).toFixed(1)} mi`],
-                ['ETA', formatInZone(String(p.eta), current.departure_timezone)],
-                ['Weather', 'analysis pending'],
-              ],
-              String(p.route_name),
+              checkpointPopupLines(cp, current.departure_timezone),
+              `${route.name} · Checkpoint #${cp.sequence}${label}`,
             ),
           )
           .addTo(map)
@@ -265,7 +320,10 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
     map.setLayoutProperty('routes-casing', 'line-sort-key', ['case', isSelected, 1, 0])
     map.setFilter('checkpoints-circle', ['==', ['get', 'route_id'], selected])
     map.setLayoutProperty('checkpoints-circle', 'visibility', showCheckpoints ? 'visible' : 'none')
-  }, [ready, selectedRouteId, showCheckpoints])
+    map.setLayoutProperty('risk-segments', 'visibility', showCheckpoints ? 'visible' : 'none')
+    const route = plan?.routes.find((r) => r.route_id === selectedRouteId)
+    ;(map.getSource('risk-segments') as GeoJSONSource).setData(riskSegmentFeatures(route))
+  }, [ready, plan, selectedRouteId, showCheckpoints])
 
   return (
     <div className="relative h-full min-h-80 overflow-hidden rounded-lg border border-slate-200 bg-slate-200 shadow-sm">
@@ -289,7 +347,22 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
         <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-white/90 px-3 py-1.5 text-[11px] text-slate-600 shadow-sm">
           <span className="mr-2 inline-block size-2 rounded-full bg-navy-900" aria-hidden /> Origin
           <span className="ml-3 mr-2 inline-block size-2 rounded-full bg-rose-600" aria-hidden /> Destination
-          <span className="ml-3">○ Checkpoint (selected route)</span>
+        </div>
+      )}
+      {plan && showCheckpoints && plan.weather_status !== 'not_requested' && (
+        <div
+          className="pointer-events-none absolute bottom-8 right-3 rounded-md bg-white/90 px-3 py-2 text-[11px] text-slate-700 shadow-sm"
+          aria-label="Weather risk legend"
+        >
+          <p className="mb-1 font-medium text-slate-800">Checkpoint weather risk (selected route)</p>
+          <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+            {RISK_ORDER.map((c) => (
+              <li key={c} className="flex items-center gap-1.5">
+                <span className="size-2.5 rounded-full ring-1 ring-white" style={{ background: RISK_STYLE[c].color }} aria-hidden />
+                {RISK_STYLE[c].label}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>

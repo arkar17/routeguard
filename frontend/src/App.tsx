@@ -21,7 +21,7 @@ export default function App() {
   const submit = (request: PlanRequest) => {
     setLastRequest(request)
     planning.mutate(request, {
-      onSuccess: (plan) => setSelectedRouteId(plan.routes[0]?.route_id ?? null),
+      onSuccess: (plan) => setSelectedRouteId(plan.recommended_route_id ?? plan.routes[0]?.route_id ?? null),
     })
   }
   const plan = planning.data ?? null

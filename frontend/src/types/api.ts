@@ -49,6 +49,46 @@ export interface PlanRequest {
   checkpoint_interval_miles: CheckpointInterval
 }
 
+export type RiskLevel = 'low' | 'moderate' | 'high' | 'severe' | 'no_travel'
+export type RiskCategory = RiskLevel | 'unknown'
+export type Hazard = 'wind' | 'rain' | 'snow'
+
+export interface CheckpointWeather {
+  wind_speed_mph: number | null
+  wind_gust_mph: number | null
+  rain_inches_per_hour: number | null
+  snowfall_inches_per_hour: number | null
+  complete: boolean
+  missing: Hazard[]
+  match: {
+    wind_method: 'exact' | 'interpolated' | 'unavailable'
+    wind_times: string[]
+    /** (start, end] UTC accumulation interval used for rain and snow. */
+    precipitation_interval: [string, string] | null
+  }
+}
+
+export interface CheckpointRisk {
+  wind_base: RiskLevel | null
+  wind: RiskLevel | null
+  rain: RiskLevel | null
+  snow: RiskLevel | null
+  combined: RiskCategory
+  worst_known: RiskLevel | null
+  dominant_hazards: Hazard[]
+  cargo_escalated: boolean
+  escalation_reason: string | null
+}
+
+export interface ExposureSegment {
+  start_m: number
+  end_m: number
+  /** Route geometry slice [from, to) between the interpolated start and end points. */
+  vertex_range: [number, number]
+  start: [number, number]
+  end: [number, number]
+}
+
 export interface Checkpoint {
   checkpoint_id: string
   sequence: number
@@ -61,6 +101,37 @@ export interface Checkpoint {
   is_origin: boolean
   is_destination: boolean
   attributed_distance_m: number
+  segment: ExposureSegment | null
+  weather: CheckpointWeather | null
+  risk?: CheckpointRisk
+}
+
+export interface RouteRiskSummary {
+  distance_m: Record<RiskCategory, number>
+  distance_miles: Record<RiskCategory, number>
+  incomplete_weather_m: number
+  /** Share (0..1) of route distance with complete weather. */
+  weather_coverage: number
+  worst_known_risk: RiskLevel | null
+  /** Distance-weighted mean of levels 0..4; null unless weather is complete. */
+  average_risk: number | null
+  checkpoint_counts: Record<RiskCategory, number>
+  high_or_worse_hazard_checkpoints: Record<Hazard, number>
+}
+
+export type IneligibilityCode =
+  | 'TRUCK_COMPATIBILITY_UNKNOWN'
+  | 'UNSUPPORTED_TRAVEL_MODE'
+  | 'REFERENCE_VEHICLE_OVERWEIGHT'
+  | 'APPROXIMATE_ETA'
+  | 'INCOMPLETE_WEATHER'
+  | 'NO_TRAVEL_WEATHER'
+
+export interface RouteEligibility {
+  eligible: boolean
+  reasons: { code: IneligibilityCode; message: string }[]
+  /** 1-based rank among eligible routes. */
+  rank: number | null
 }
 
 export type TruckCompatibility = 'compatible' | 'incompatible_sections' | 'unknown'
@@ -86,9 +157,14 @@ export interface PlannedRoute {
     within_reference_weight: boolean
     provider_timing: boolean
   }
+  risk_summary: RouteRiskSummary | null
+  eligibility: RouteEligibility | null
+  is_recommended: boolean
   checkpoint_count: number
   checkpoints: Checkpoint[]
 }
+
+export type WeatherStatus = 'complete' | 'partial' | 'unavailable' | 'not_requested'
 
 export interface PlanResponse {
   trip_id: string
@@ -112,6 +188,25 @@ export interface PlanResponse {
   requested_route_count: number
   routes: PlannedRoute[]
   warnings: string[]
-  weather_status: 'not_implemented'
+  weather_status: WeatherStatus
+  weather: {
+    provider: string
+    provider_url: string
+    retrieved_at: string | null
+    forecast_window: [string, string] | null
+    unique_locations: number
+    checkpoints_analysed: number
+    http_requests: number
+    units: { wind: 'mph'; rain: 'in/h'; snowfall: 'in/h' }
+  } | null
+  recommendation: {
+    status: 'recommended' | 'none_eligible'
+    route_id: string | null
+    ranking: string[]
+    explanation: string
+    criteria: string[]
+  } | null
+  recommended_route_id: string | null
+  timings_ms: Record<string, number>
   disclaimer: string
 }

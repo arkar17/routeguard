@@ -1,6 +1,7 @@
 import { ApiError } from '../services/apiClient'
-import type { PlannedRoute, PlanResponse } from '../types/api'
+import type { PlannedRoute, PlanResponse, RiskCategory, RouteRiskSummary } from '../types/api'
 import { formatDuration, formatInZone, formatMiles } from '../utils/format'
+import { RISK_ORDER, RISK_STYLE, riskLabel } from '../utils/riskStyle'
 import { routeColor } from '../utils/routeStyle'
 import { Panel, PlaceholderNote } from './Panel'
 
@@ -64,18 +65,84 @@ const COMPAT_LABEL: Record<PlannedRoute['truck_compatibility'], { text: string; 
   unknown: { text: 'Truck compatibility unknown', cls: 'bg-amber-50 text-amber-700' },
 }
 
+const WEATHER_STATUS: Record<PlanResponse['weather_status'], { text: string; cls: string }> = {
+  complete: { text: 'Weather analysed at every checkpoint', cls: 'text-slate-500' },
+  partial: { text: 'Weather incomplete: some checkpoints are Unknown', cls: 'text-amber-700' },
+  unavailable: { text: 'Weather unavailable: risk is Unknown, routes shown without it', cls: 'text-rose-700' },
+  not_requested: { text: 'Weather not analysed', cls: 'text-slate-500' },
+}
+
+function RiskBadge({ level, prefix }: { level: RiskCategory | null; prefix?: string }) {
+  const style = RISK_STYLE[level ?? 'unknown']
+  return (
+    <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${style.badge}`}>
+      <span className="size-1.5 rounded-full" style={{ background: style.color }} aria-hidden />
+      {prefix}
+      {style.label}
+    </span>
+  )
+}
+
+/** Stacked bar of exposure miles; each segment also has a text value below. */
+function ExposureBar({ summary, totalM }: { summary: RouteRiskSummary; totalM: number }) {
+  const present = RISK_ORDER.filter((c) => summary.distance_m[c] > 0)
+  return (
+    <div className="mt-1.5">
+      <div className="flex h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden>
+        {present.map((c) => (
+          <span key={c} style={{ width: `${(summary.distance_m[c] / totalM) * 100}%`, background: RISK_STYLE[c].color }} />
+        ))}
+      </div>
+      <p className="mt-0.5 flex flex-wrap gap-x-2 text-[10px] text-slate-600">
+        {present.map((c) => (
+          <span key={c}>
+            {RISK_STYLE[c].label} {formatMiles(summary.distance_m[c])}
+          </span>
+        ))}
+      </p>
+    </div>
+  )
+}
+
+function RecommendationBanner({ plan }: { plan: PlanResponse }) {
+  const rec = plan.recommendation
+  if (!rec) return null
+  if (rec.status === 'none_eligible') {
+    return (
+      <div role="status" className="rounded-md border border-rose-300 bg-rose-50 px-3 py-2">
+        <p className="text-sm font-semibold text-rose-900">No recommended route</p>
+        <p className="mt-0.5 text-xs text-rose-800">{rec.explanation}</p>
+        <p className="mt-1 text-[11px] text-rose-700">All routes remain visible for review below.</p>
+      </div>
+    )
+  }
+  const route = plan.routes.find((r) => r.route_id === rec.route_id)
+  const worst = route?.risk_summary?.worst_known_risk
+  return (
+    <div role="status" className="rounded-md border border-navy-700/30 bg-slate-50 px-3 py-2">
+      <p className="text-sm font-semibold text-navy-900">Recommended: {route?.name}</p>
+      <p className="mt-0.5 text-xs text-slate-700">{rec.explanation}</p>
+      {worst && worst !== 'low' && (
+        <p className="mt-1 text-[11px] text-orange-800">
+          Residual risk: this route still reaches {riskLabel(worst)} conditions. Recommended does not mean risk-free.
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function RouteComparisonPanel(props: RouteComparisonPanelProps) {
   const { plan, isPlanning, error, onRetry, selectedRouteId, onSelectRoute } = props
 
   return (
     <Panel
       title="Route comparison"
-      subtitle="Up to three truck routes. Weather risk at each checkpoint ETA arrives next"
+      subtitle="Up to three truck routes, ranked by weather risk at each checkpoint ETA"
     >
       {isPlanning && (
         <p role="status" className="flex items-center gap-2 text-sm text-slate-600">
           <span className="size-3 animate-spin rounded-full border-2 border-teal-600 border-t-transparent" />
-          Requesting truck routes from TomTom…
+          Planning truck routes and checking the forecast at every checkpoint…
         </p>
       )}
 
@@ -101,6 +168,7 @@ export function RouteComparisonPanel(props: RouteComparisonPanelProps) {
 
       {!isPlanning && error == null && plan && (
         <div className="space-y-2">
+          <RecommendationBanner plan={plan} />
           {plan.warnings.map((w) => (
             <p key={w} role="status" className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
               {w}
@@ -118,11 +186,17 @@ export function RouteComparisonPanel(props: RouteComparisonPanelProps) {
                 onChange={(e) => props.onToggleCheckpoints(e.target.checked)}
                 className="accent-teal-600"
               />
-              Checkpoints
+              Checkpoints &amp; risk
             </label>
           </div>
+          <p className={`text-[11px] ${WEATHER_STATUS[plan.weather_status].cls}`}>
+            {WEATHER_STATUS[plan.weather_status].text}
+          </p>
           <ul className="space-y-2" aria-label="Routes">
             {plan.routes.map((route, index) => {
+              const fastestId = plan.routes.reduce((a, b) => (b.duration_s < a.duration_s ? b : a)).route_id
+              const summary = route.risk_summary
+              const elig = route.eligibility
               const selected = route.route_id === selectedRouteId
               const compat = COMPAT_LABEL[route.truck_compatibility]
               const arrivalZone = plan.destination_timezone ?? plan.departure_timezone
@@ -141,7 +215,23 @@ export function RouteComparisonPanel(props: RouteComparisonPanelProps) {
                         <span className="h-1.5 w-5 rounded-full" style={{ background: routeColor(index) }} aria-hidden />
                         {route.name}
                       </span>
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${compat.cls}`}>{compat.text}</span>
+                      <span className="flex flex-wrap justify-end gap-1">
+                        {route.is_recommended && (
+                          <span className="rounded bg-navy-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">Recommended</span>
+                        )}
+                        {route.route_id === fastestId && plan.routes.length > 1 && (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">Fastest</span>
+                        )}
+                        {elig?.eligible && !route.is_recommended && (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                            Eligible · rank {elig.rank}
+                          </span>
+                        )}
+                        {elig && !elig.eligible && (
+                          <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700">Not eligible</span>
+                        )}
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${compat.cls}`}>{compat.text}</span>
+                      </span>
                     </div>
                     <dl className="mt-1 grid grid-cols-3 gap-x-2 text-xs text-slate-600">
                       <div>
@@ -161,7 +251,32 @@ export function RouteComparisonPanel(props: RouteComparisonPanelProps) {
                       Arrives {formatInZone(route.arrival_at, arrivalZone)}
                       {route.traffic_delay_s ? ` · traffic +${formatDuration(route.traffic_delay_s)}` : ''}
                     </p>
-                    <p className="mt-1 text-[11px] italic text-slate-400">Weather analysis pending</p>
+                    {summary ? (
+                      <>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                          <RiskBadge level={summary.worst_known_risk} prefix="Worst: " />
+                          <span>
+                            Avg risk{' '}
+                            {summary.average_risk == null ? (
+                              <span className="text-slate-400">n/a (incomplete weather)</span>
+                            ) : (
+                              <span className="font-medium">{summary.average_risk.toFixed(2)} / 4</span>
+                            )}
+                          </span>
+                          <span>Weather coverage {Math.floor(summary.weather_coverage * 1000) / 10}%</span>
+                        </div>
+                        <ExposureBar summary={summary} totalM={route.distance_m} />
+                      </>
+                    ) : (
+                      <p className="mt-1 text-[11px] italic text-slate-400">Weather not analysed</p>
+                    )}
+                    {elig && !elig.eligible && (
+                      <ul className="mt-1 list-inside list-disc text-[11px] text-rose-700">
+                        {elig.reasons.map((r) => (
+                          <li key={r.code}>{r.message}</li>
+                        ))}
+                      </ul>
+                    )}
                     {route.warnings.map((w) => (
                       <p key={w} className="mt-1 text-[11px] text-rose-700">
                         {w}
@@ -172,6 +287,14 @@ export function RouteComparisonPanel(props: RouteComparisonPanelProps) {
               )
             })}
           </ul>
+          {plan.weather && (
+            <p className="text-[10px] text-slate-500">
+              <a href={plan.weather.provider_url} target="_blank" rel="noreferrer" className="underline">
+                {plan.weather.provider}
+              </a>
+              {plan.weather.retrieved_at && ` · retrieved ${formatInZone(plan.weather.retrieved_at, plan.departure_timezone)}`}
+            </p>
+          )}
           <p className="text-[10px] text-slate-400">{plan.disclaimer}</p>
         </div>
       )}
