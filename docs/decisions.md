@@ -32,6 +32,10 @@ Status values: **Proposed** means it needs engineering review. **Accepted** mean
 | D-26 | Dashboard layout, tokens and verification approach | Accepted (G4) |
 | D-27 | Corridor sampling and forecast reference time | Accepted (G5) |
 | D-28 | Corridor data contract, rendering and request budget | Accepted (G5) |
+| D-29 | Client-IP throttling ignores X-Forwarded-For unless proxies are declared | Accepted (G6) |
+| D-30 | Server-wide in-process provider budgets and a concurrency cap | Accepted (G6) |
+| D-31 | Single-service production: Django serves the SPA; 1 Gunicorn worker | Accepted (G6) |
+| D-32 | Demo storm on a 30 h cycle | Accepted (G6) |
 
 ---
 
@@ -341,4 +345,43 @@ OpenFreeMap "positron", a light style that makes risk colours stand out. No key 
 - **Bundles:** initial JS 301 KB (93.5 KB gzip), lazy map chunk 1.1 MB (306 KB gzip).
 - **Not measured:** sustained frames per second while scrubbing, so no FPS figure is claimed.
 - **Not enabled:** HTTP compression (deferred to G6).
+
+### D-29 Client-IP throttling and X-Forwarded-For (G6)
+- **Finding F-01:** with DRF's default `NUM_PROXIES=None`, the throttle keyed on the raw client-sent `X-Forwarded-For`. Measured locally: 40 of 40 demo requests passed a 30/min limit by changing that header.
+- **Decision:** `DJANGO_NUM_PROXIES` defaults to 0, so the connecting address is used. Raise it only after verifying the hosting proxy chain.
+- **Trade-off:** behind a proxy that does not rewrite the connecting address, every client shares one bucket. That is safe, but stricter.
+
+### D-30 Provider budgets and concurrency (G6)
+- **Budgets:** `routing/services/budget.py` keeps fixed-window budgets that are thread-safe and all-or-nothing:
+  - TomTom routes and geocodes, counted in HTTP requests
+  - Open-Meteo, counted in locations: a conservative internal estimate, because Open-Meteo does not document how multi-location requests are counted
+- **Before any request:** budgets are reserved before the call. Retries reserve again.
+- **Concurrency:** a bounded semaphore caps simultaneous calls per provider at 4, waiting at most 15 s.
+- **Exhaustion:**
+  - TomTom: answers `503 provider_budget_exhausted`, pointing to the demo.
+  - Open-Meteo: weather is marked unavailable, and there is no recommendation.
+- **Limits:**
+  - The budgets are not distributed, and they reset on restart.
+  - Multiple Gunicorn workers would each hold their own, hence `workers = 1`.
+  - Redis was not added, as the brief instructs.
+- **Defaults:**
+  - TomTom: 300 routes and 80 geocodes per day, well under the 20K/month allowances. The geocode figure is cautious because the applicable allowance is unclear.
+  - Open-Meteo: 400/min, 2,500/h and 5,000/day, under its published 600/min, 5,000/h and 10,000/day.
+
+### D-31 Single-service production (G6)
+- **Shape:** the Dockerfile builds the React app and the Django runtime. WhiteNoise serves `frontend/dist` at `/`.
+  - Hashed `/assets/*` files are immutable for a year.
+  - HTML is `no-cache`.
+  - Unknown `/api/*` paths return a JSON 404.
+- **Compression:**
+  - API JSON is compressed with Django `GZipMiddleware`, which is safe here: no sessions, CSRF tokens or secrets appear in responses.
+  - Static files use WhiteNoise's precompressed `.gz` copies.
+- **Startup:** production refuses a missing or short secret key and wildcard hosts.
+- **Gunicorn:** 1 worker with 8 threads and a 90 s timeout. See [deployment.md](deployment.md).
+
+### D-32 Demo storm on a 30 h cycle (G6)
+- **Old behaviour:** the simulated corridor storm repeated every 24 h, so hours 0, 24 and 48 looked identical.
+- **Change:** it now sweeps -89.2° to -84.4° over a 30 h cycle, and stays clear of the trip window as before.
+- **Effect on route results:** none. Route risks, the recommendation and the labels are unchanged.
+- **Regression test:** `test_demo_hours_0_24_48_are_visibly_different` covers all 24 hours of the day.
 

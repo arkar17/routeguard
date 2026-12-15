@@ -1,203 +1,278 @@
-# RouteGuard — Weather-Aware Truck Routing
+# RouteGuard: Weather-Aware Truck Routing
+
+> **Live demo:** pending (deployment is planned for G7) · **Walkthrough video:** pending
+
+## 1. Overview
 
 RouteGuard compares up to three truck routes between two US locations. For each route it:
-- generates distance-based checkpoints and gives each one its own ETA
-- matches the hourly weather forecast to each ETA
-- applies wind, rain, snow and cargo-weight risk rules
-- recommends the safest eligible route
+- places checkpoints along the route
+- gives each checkpoint its own ETA
+- reads the hourly forecast at that ETA
+- applies wind, rain, snow and cargo-weight rules
+- recommends the safest eligible route and explains why
 
 A corridor weather map with a 0–48 h slider shows how conditions develop around the trip.
 
 Built for the Spotter AI Full Stack Developer assessment.
 
+## 2. The problem
+
+The fastest truck route can be the most dangerous one tomorrow morning. Weather that matters is the weather **where the truck will be, when it gets there**, not the weather at the origin now. For example:
+- a 48 mph crosswind is Severe for most loads
+- the same wind is No Travel for a heavy load
+
+RouteGuard evaluates each route at each checkpoint's arrival time and ranks the routes by weather exposure.
+
+## 3. Screenshot
+
+Screenshots are kept out of the repository (`artifacts/` is git-ignored). The dashboard has three columns:
+- **Left:** the planner.
+- **Centre:** the map, with the corridor heatmap and the 0–48 h timeline.
+- **Right:** the route comparison and the recommendation.
+
+The labelled **Demo scenario** button in the header shows every state without any provider account.
+
+## 4. Core features
+
+**Planning**
+- Location search. Ambiguous names list every match; nothing is auto-selected.
+- Origin-local departure time. The time zone is resolved from the origin, shown, and can be overridden.
+- Up to three TomTom **truck** routes for a reference vehicle plus the cargo you enter.
+
+**Risk along each route**
+- Checkpoints every 10, 25 or 50 mi. Each has its own ETA, forecast, risk level and explanation.
+- Exposure per route: miles at each risk level, worst level, average risk and coverage.
+- Eligibility rules, and a recommended route with a plain-language reason. When no route qualifies, RouteGuard says **No recommended route**.
+
+**Corridor forecast**
+- A heatmap of combined risk, sustained wind, rainfall or snowfall at any hour from +0 to +48 h.
+- It is independent of route risk: moving the slider never changes the recommendation.
+
+**Demo and access**
+- A clearly labelled **Demo scenario** that runs the same engine on synthetic data, with no provider calls.
+- Responsive layout from 390 px phones to wide desktops, keyboard access, and risk always shown as text as well as colour.
+
+## 5. Architecture
+
+```
+Browser (React SPA) ── same origin ──▶ Django (Gunicorn, WhiteNoise)
+                                         ├─ /api/geocode          ─▶ TomTom Search (geocode)
+                                         ├─ /api/trips/plan       ─▶ TomTom Routing (truck) ─▶ Open-Meteo
+                                         ├─ /api/weather/corridor ─▶ Open-Meteo
+                                         ├─ /api/demo/*           (synthetic, no provider calls)
+                                         └─ /, /assets/*          (the built React app)
+```
+
+- **Credentials:** the TomTom key exists only in the Django process. The browser never receives it, and no `VITE_` variable exists for it.
+- **Pure domain logic:** `backend/routing/domain/` (checkpoints, ETAs, forecast matching, risk, ranking, corridor grid) has no I/O and is fully unit-tested.
+- **Thin services:** `backend/routing/services/` holds the provider clients. They have timeouts, one retry, per-process quota budgets and a concurrency cap.
+- **Frontend:** in production Django serves the Vite build, so a single service is deployed. In development the Vite dev server proxies `/api` to Django.
+
+More detail is in [docs/architecture.md](docs/architecture.md).
+
+## 6. Technology stack
+
 | Layer | Stack |
-|-------|-------|
-| Backend | Python 3.13 (uv), Django 6.1, Django REST Framework, pytest |
-| Frontend | React 19, TypeScript 6 (strict), Vite 8, Tailwind CSS 4, TanStack Query 5, MapLibre GL JS 6 |
-| Providers | TomTom Routing API v1 (truck) and Geocoding, Open-Meteo forecast, OpenFreeMap basemap |
+|---|---|
+| Backend | Python 3.13 (uv), Django 6.1, Django REST Framework, httpx, tzfpy, pytest, ruff |
+| Frontend | React 19, TypeScript 6 (strict), Vite 8, Tailwind CSS 4, TanStack Query 5, MapLibre GL JS 6 (lazy-loaded) |
+| Serving | Gunicorn (1 worker, threads), WhiteNoise (precompressed, immutable hashed assets), Django GZip for API JSON |
+| Testing | pytest (no live calls), Playwright browser journeys (mocked providers), GitHub Actions |
+| Providers | TomTom Routing API v1 (truck) and Geocoding; Open-Meteo forecast; OpenFreeMap basemap |
 
-## Current status
+## 7. Local installation
 
-| Gate | Status |
-|------|--------|
-| G0 Requirements and API feasibility | Done |
-| G0.1 TomTom live validation | Done. Truck routing returns 3 distinct routes with cumulative timing |
-| G1 Foundation | Done. Health endpoint, app shell, CI |
-| G2 Routing and checkpoints | Done. Location search, truck routes, checkpoints with ETAs, route map |
-| G3 Weather, risk and recommendation | Done. Checkpoint forecasts, risk levels, exposure miles, eligibility, recommended route |
-| G4 Professional UI and demo scenario | Done. Responsive dashboard, map and checkpoint details, labelled demo, browser tests |
-| **G5 Corridor heatmap and slider** | **Done.** Corridor weather grid, 0–48 h timeline, risk/wind/rain/snow layers |
-| G6 Hardening, deploy and walkthrough | Planned |
-
-What works today:
-- Search and select an origin and destination. Ambiguous names list every match; nothing is auto-selected.
-- Choose an origin-local departure. The time zone is resolved from the origin, shown, and can be overridden.
-- Plan up to three TomTom truck routes, and compare distance, drive time, arrival and truck compatibility.
-- See checkpoints every 10, 25 or 50 miles, each with its own ETA and forecast, on the map.
-- Get weather risk per checkpoint and per route (miles at each level), eligibility, and a recommended route with a plain-language reason.
-- Open **Demo scenario** in the header to see every risk level, a cargo escalation, an ineligible route and a "no recommended route" case.
-
-- Explore the **corridor forecast** under the map: weather across the trip corridor at any hour from +0 to +48 h, as combined risk, sustained wind (mph), rainfall (in/h) or snowfall (in/h).
-
-### Corridor forecast vs route risk
-- **Two separate questions:**
-  - **Route risk:** weather at each checkpoint's own ETA. It decides exposure miles, eligibility and the recommendation.
-  - **Corridor forecast:** weather across the whole corridor at one selected hour.
-- **The slider changes only the corridor view.** It never changes the departure, ETAs, checkpoint risk, eligibility or the recommendation, and it makes no requests. To change the departure or cargo, run a new analysis.
-- **Hour 0:** the current UTC hour when the corridor loaded. Times are shown in the origin's time zone. "Departure (+N h)" jumps to your departure if it falls inside the 48 h view.
-- **Sampling:**
-  - Square cells of 25 km (larger for long trips, as shown in the UI), kept when within 1.5 cells of any route. The live Chicago–Nashville corridor is 214 cells.
-  - Each cell is one model forecast point, not a roadside reading.
-  - Missing data is grey with a dashed outline and is never shown as Low.
-- **Loading:** the corridor loads separately after the route results, so a corridor failure never affects them; retry it from the timeline.
-
-### Interface
-- **Layout:**
-  - From 1280 px: three columns (planner | map | route comparison), each side column scrolling on its own.
-  - 768–1279 px: planner beside the map, with results below.
-  - Phones: stacked, with a map at least 340 px tall that uses two-finger gestures so the page still scrolls.
-- **Recommended vs selected:** "Recommended" is the backend's ranking. "Viewing on map" is only the route you are inspecting; selecting a route never changes the recommendation.
-- **Accessibility (smoke-checked, not a formal WCAG audit):**
-  - Labelled fields with errors linked to them, a keyboard combobox for location search, visible focus, and status/alert announcements.
-  - Risk is always shown as text next to its colour; text colours have at least 4.5:1 contrast.
-  - Animations are reduced when the system asks for reduced motion.
-
-### Demonstration mode
-- `GET /api/demo/scenario?name=mixed-risk|no-eligible-route` feeds original synthetic routes and weather through the **same** pipeline as live planning: checkpoints, ETA matching, thresholds, cargo rules, exposure, eligibility and ranking. Nothing is hard-coded.
-- It makes no TomTom or Open-Meteo calls; only basemap tiles are loaded.
-- Its corridor timeline uses simulated weather that changes hour by hour: a storm band sweeps the corridor outside the trip window, so the routes' own ETA risks stay exactly as designed.
-- Every view is labelled **"Simulated Data — Demonstration Only"**. The route geometry is illustrative, not navigation guidance.
-- It is never used as a fallback for live planning. Use "Return to live planning" to leave it.
-
-Design documents are in [`docs/`](docs/):
-- [requirements](docs/requirements.md)
-- [architecture](docs/architecture.md)
-- [API feasibility](docs/api-feasibility.md)
-- [decisions](docs/decisions.md)
-- [plan](docs/implementation-plan.md)
-
-## Prerequisites
-
-- Python 3.13 and [uv](https://docs.astral.sh/uv/) ≥ 0.9
-- Node.js ≥ 22 (developed on 24) and npm
-- A TomTom API key with Routing and Geocoding access (https://developer.tomtom.com)
-
-## Configure credentials
+Prerequisites:
+- Python 3.13 and [uv](https://docs.astral.sh/uv/)
+- Node.js 22 or later (developed on 24)
+- A TomTom API key with Routing and Geocoding access. Only live planning needs it; the demo works without one.
 
 ```bash
-cp backend/.env.example backend/.env   # skip if backend/.env already exists
+git clone <this repository> && cd RouteGuard
+cp backend/.env.example backend/.env      # then set TOMTOM_API_KEY in your editor
+(cd backend && uv sync --locked)
+(cd frontend && npm ci)
 ```
 
-Edit `backend/.env` in your editor and set `TOMTOM_API_KEY=<your key>`.
+## 8. Environment variables
 
-The key is used **only by the Django backend**:
-- `backend/.env` is git-ignored.
-- The browser never receives the key, and no `VITE_` variable exists for it.
-- Open-Meteo and OpenFreeMap need no key.
+Every variable is listed, without values, in [`backend/.env.example`](backend/.env.example).
 
-Other settings (see `backend/.env.example`):
+| Variable | Default | Purpose |
+|---|---|---|
+| `TOMTOM_API_KEY` | — | Server-side only. Needed for live planning |
+| `DJANGO_DEBUG` | `false` | `true` for local development |
+| `DJANGO_SECRET_KEY` | — | Required when DEBUG is off: at least 32 random characters |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Explicit host names; `*` is refused in production |
+| `DJANGO_NUM_PROXIES` | `0` | Trusted proxies for client-IP throttling. 0 ignores `X-Forwarded-For`, so it cannot be spoofed |
+| `DJANGO_SECURE_PROXY_SSL_HEADER`, `DJANGO_SECURE_SSL_REDIRECT` | `false` | HTTPS settings for running behind a TLS proxy |
+| `ROUTEGUARD_RATE_*` | 60, 10, 60, 6 per min | Per-client limits for geocode, plan, demo and corridor |
+| `ROUTEGUARD_TOMTOM_*_PER_DAY` | route 300, geocode 80 | Server-wide daily TomTom budgets |
+| `ROUTEGUARD_OPENMETEO_LOCATIONS_PER_*` | 400/min, 2,500/h, 5,000/day | Server-wide Open-Meteo location budgets |
+| `ROUTEGUARD_UPSTREAM_CONCURRENCY` | `4` | Maximum simultaneous calls to each provider |
 
-| Variable | Default | Notes |
-|----------|---------|-------|
-| `DJANGO_DEBUG` | `false` | Set `true` for local development |
-| `DJANGO_SECRET_KEY` | — | **Required when DEBUG is false.** In DEBUG mode a throwaway key is generated |
-| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated |
-
-## Run locally
-
-Backend, on http://127.0.0.1:8000:
+## 9. Start the backend
 
 ```bash
 cd backend
-uv sync
-DJANGO_DEBUG=true uv run python manage.py runserver
+DJANGO_DEBUG=true uv run python manage.py runserver      # http://127.0.0.1:8000
 ```
 
-Frontend, on http://localhost:5173. Vite proxies `/api` to Django.
+## 10. Start the frontend
 
 ```bash
 cd frontend
-npm ci
-npm run dev
+npm run dev        # http://localhost:5173, proxies /api to Django
 ```
 
-Open http://localhost:5173. The header shows **API connected** when Django is reachable, and **API unavailable** with a Retry button when it is not.
+The header shows **API online** when Django is reachable.
 
-## Test and check
-
-Backend:
+## 11. Automated tests
 
 ```bash
-cd backend
-uv run pytest                                      # no live API calls; the real key is never loaded
-uv run ruff check . && uv run ruff format --check .
-DJANGO_DEBUG=true uv run python manage.py check
+cd backend && uv run pytest && uv run ruff check . && uv run ruff format --check .
+cd frontend && npm run lint && npm run typecheck && npm run build && npm run test:e2e
 ```
 
-Frontend:
+- **Provider calls:** no test calls TomTom or Open-Meteo. The backend tests never load the real key, and the browser tests mock the live endpoints and blank the key.
+- **Browsers:**
+  - Locally, the browser tests use the installed Google Chrome.
+  - CI installs Playwright's Chromium with software WebGL and uses a local blank basemap (`E2E_OFFLINE_BASEMAP=1`), so it needs no external tile service.
+- **Outputs:** test output and screenshots go to the git-ignored `artifacts/` folder.
+
+## 12. Production build
+
+The app runs as one service: Django serves the API and the React build from the same origin.
 
 ```bash
-cd frontend
-npm run lint
-npm run typecheck
-npm run build
-npm run test:e2e   # Playwright browser journeys
+docker build -t routeguard .
+docker run -p 8080:10000 -e TOMTOM_API_KEY -e DJANGO_SECRET_KEY -e DJANGO_ALLOWED_HOSTS=localhost routeguard
 ```
 
-- `npm run test:e2e` uses the installed Google Chrome, so no browser is downloaded.
-- It starts the backend with the TomTom key blanked, mocks the live endpoints in the browser, and takes its data from the provider-free demo endpoint.
-- Screenshots and Playwright output go to the gitignored `artifacts/` folder.
+Or run without Docker:
 
-CI (`.github/workflows/ci.yml`) runs the backend and frontend checks above (not the browser journeys). It needs no TomTom credential and uses no provider quota.
+```bash
+./scripts/build-production.sh
+cd backend && DJANGO_DEBUG=false DJANGO_SECRET_KEY=… DJANGO_ALLOWED_HOSTS=localhost \
+  uv run --no-dev gunicorn --config gunicorn.conf.py config.wsgi:application
+```
 
-## API
+Render settings, caching and the pre-launch checklist are in [docs/deployment.md](docs/deployment.md).
 
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/api/health` | Liveness: `{"status":"ok","service":"routeguard-api"}`. No external calls |
-| GET | `/api/geocode?q=` | TomTom location search: normalized candidates with time zones (60/min per IP) |
-| POST | `/api/trips/plan` | Truck routes with checkpoints and ETAs, checkpoint weather risk, exposure miles, eligibility and the recommendation (10/min per IP) |
-| GET | `/api/demo/scenario?name=` | Labelled synthetic scenario through the real engine; no provider calls (30/min per IP) |
-| POST | `/api/weather/corridor` | 0–48 h corridor forecast for plan geometry: cells, hourly wind/rain/snow and risk (≤ 3 routes, ≤ 600 KB, 6/min per IP) |
-| GET | `/api/demo/corridor?name=` | Simulated corridor forecast for a demo scenario; no provider calls |
+## 13. Weather risk methodology
 
-Contracts, limits and error codes are in [docs/architecture.md](docs/architecture.md#4-api-contracts).
+These are the assessment's thresholds. They are compared exactly on unrounded values, with no rounding tolerance.
 
-## Key assumptions and limitations
+| Level | Sustained wind (mph) | Rain (in/h) | Snow (in/h) |
+|---|---|---|---|
+| Low | < 25 | < 0.10 | < 0.5 |
+| Moderate | 25 – < 35 | 0.10 – < 0.25 | 0.5 – < 1.0 |
+| High | 35 – < 45 | 0.25 – < 0.50 | 1.0 – < 2.0 |
+| Severe | 45 – < 55 | 0.50 – 1.00 | 2.0 – 3.0 |
+| No Travel | ≥ 55 | > 1.00 | > 3.0 |
 
-- **Reference vehicle:**
-  - 35,000 lb empty, 80,000 lb gross limit, 5 axles, 1 trailer.
-  - TomTom receives `vehicleWeight` = empty weight + cargo, in kg.
-  - Risk rules always use the cargo weight you enter.
-  - Overweight loads are flagged, never clamped.
-- **Weather (Open-Meteo):**
-  - Sustained 10 m wind is interpolated to each checkpoint ETA.
-  - Rain (rain + showers) and snowfall are taken from the hourly accumulation interval that contains the ETA.
-  - Native units (km/h, mm, cm) are converted exactly, and all times are UTC.
-  - Gusts are shown but not classified.
-- **Risk:**
-  - Assessment thresholds and cargo rules, applied to the cargo weight you enter.
-  - Checkpoint risk = worst of wind, rain and snow.
-  - Missing weather is **Unknown, never Low**.
-- **Recommendation:**
-  - Ranks only eligible routes, by fewest Severe miles, then fewest High miles, then lowest distance-weighted average risk, then shortest time.
-  - Ineligible routes: truck compatibility not confirmed, overweight, approximate ETAs, incomplete weather, or any No Travel checkpoint.
-  - "Recommended" is not "safe". Forecasts are uncertain, and checkpoints every 10–50 mi can miss localised hazards.
-- **Corridor forecast:**
-  - It is an approximation drawn as flat model-grid cells; nothing is interpolated between samples.
-  - It covers the next 48 h only.
+- **Checkpoint risk:** the worst of wind, rain and snow, after the cargo rules below.
+- **Missing weather:** checkpoint risk is **Unknown, never Low**.
+- **Gusts:** shown, but not classified.
+- **Units:** Open-Meteo's native units are converted exactly (1.609344 km/h per mph, 25.4 mm and 2.54 cm per inch).
+
+## 14. Cargo escalation rules
+
+The rules use the **cargo** weight you enter, not the gross vehicle weight, and both comparisons are strict.
+
+- Wind 45 – < 55 mph with cargo **over 30,000 lb**: **No Travel**. Wind alone would be Severe.
+- Wind 35 – < 45 mph with cargo **over 40,000 lb**: **Severe**. Wind alone would be High.
+- Wind ≥ 55 mph is No Travel for every load.
+
+## 15. Recommendation algorithm
+
+1. **Eligibility.** A route is eligible only if all of these hold:
+   - TomTom confirmed truck compatibility.
+   - The vehicle is within the 80,000 lb gross limit.
+   - The ETAs are exact.
+   - Weather is complete.
+   - It has no No Travel checkpoint.
+2. **Ranking.** Eligible routes are ranked by, in order:
+   1. fewest Severe miles
+   2. fewest High miles
+   3. lowest distance-weighted average risk
+   4. shortest drive time
+   5. provider order
+3. **Explanation.** The UI shows the deciding criterion in plain language. If no route qualifies, the result is **No recommended route**, with each route's reason. "Recommended" does not mean risk-free.
+
+*Engineering decision:* the eligibility safeguards beyond the employer's rules (exact ETAs, complete weather, truck compatibility, overweight loads) are RouteGuard's own conservative choices, not assessment requirements. See D-23 in [docs/decisions.md](docs/decisions.md).
+
+## 16. Checkpoint sampling
+
+- **Placement:**
+  - Checkpoints are placed every 10, 25 or 50 mi of TomTom's route distance.
+  - The destination is always included.
+  - Positions are interpolated along the route geometry and reconciled to TomTom's reported length.
+- **Exposure miles:** each checkpoint represents the segment that ends at it, so exposure miles add up to the route distance.
+- **ETAs:** taken from TomTom's traffic-aware cumulative progress points. The destination ETA equals TomTom's arrival time. Driver rest breaks are not modelled.
+
+## 17. Forecast timestamp semantics
+
+- **Departure:** entered in the origin's local time. Nonexistent or ambiguous DST times are rejected, never shifted.
+- **Internal clock:** everything is UTC. The display uses the trip's time zone, not the browser's.
+- **Wind:** interpolated between the hourly values either side of the ETA.
+- **Rain and snow:** taken from the hourly accumulation interval that **contains** the ETA. Open-Meteo labels an accumulation by the **end** of its hour.
+- **Coverage:** ETAs outside the forecast window are Unknown.
+
+## 18. Corridor heatmap methodology
+
+- **Grid:**
+  - A global square grid of 25 km cells. It grows to at most 120 km for long trips, so a corridor stays at or below 300 cells.
+  - Cells within 1.5 cells of any route are kept.
+- **Data:** each cell is one model forecast point, not a roadside reading. Missing data is grey and hatched, never Low.
+- **Timeline:**
+  - Hour 0 is the current UTC hour when the corridor loaded, and the view runs 49 hourly frames to +48 h.
+  - Moving the slider recolours cells locally; it makes no requests and never changes route results.
+- **Geometry:** the browser thins each route to at most 2,000 points for this request only. The map, checkpoints and risk always use the full TomTom geometry. The server rejects routes over 5,000 points or bodies over 600 KB.
+
+## 19. Demonstration mode
+
+- **Same engine:** `GET /api/demo/scenario` runs original synthetic routes and weather through the **same** engine as live planning. Its scenarios are:
+  - a cargo escalation
+  - an ineligible route
+  - a "no recommended route" case
+- **No provider calls:** the demo calls neither TomTom nor Open-Meteo.
+- **Corridor storm:**
+  - A simulated storm band crosses the corridor on a 30-hour cycle, so hours 0, 24 and 48 look different.
+  - It stays clear of the trip window, so the demo's route risks never change.
+- **Labelling:** every view is labelled **"Simulated Data — Demonstration Only"**.
+- **Never a fallback:** demo data is never used in place of failed live planning.
+
+## 20. Engineering decisions
+
+The full list is in [docs/decisions.md](docs/decisions.md). The main ones:
+- **Domain logic:** pure and tested in isolation from the provider clients.
+- **Missing data:** shown as Unknown, never Low.
+- **Ranking:** lexicographic, so a mile of Severe weather can never be traded for time saved.
+- **Two forecast questions:** the corridor view and route risk are separate and never mix.
+- **Quota safeguards:**
+  - per-client throttles
+  - server-wide provider budgets enforced before any request
+  - a cap of 4 concurrent calls per provider
+  - one Gunicorn worker, so the in-process budgets cover the whole app
+- **Deployment:** a single service; Django serves the SPA, which avoids CORS and a second host.
+
+## 21. Known limitations
+
+- **Decision support, not a guarantee.**
   - Forecasts are uncertain.
-  - One corridor is about 200–300 Open-Meteo locations. How Open-Meteo counts multi-location requests toward quota is not verified.
-- **Decision support, not a guarantee:** RouteGuard is a decision-support prototype, not a guarantee of safe travel.
-- **Open-Meteo licence:** the free API is non-commercial. Whether a public demo qualifies is unresolved.
-- **TomTom Evaluation key:** quotas, expiry and terms for public hosting or third-party basemaps are not yet confirmed (see `docs/api-feasibility.md` §C-T).
-- **ETAs** interpolate TomTom's traffic-aware cumulative `progress` breakpoints. The destination ETA matches TomTom's arrival time exactly. Driver hours-of-service breaks are not modelled.
-- **Departure** is entered in the origin's local time. DST gap and overlap times are rejected, never shifted.
-- **Truck compatibility** reflects TomTom's restriction data for the reference vehicle. It is not a legal-compliance guarantee.
-- Origin time zones come from tzfpy (MIT); its boundary data is © timezone-boundary-builder contributors (ODbL).
+  - Checkpoints every 10–50 mi can miss localised hazards.
+  - Truck compatibility reflects TomTom's restriction data, not legal compliance.
+- **The 48-hour horizon.** The corridor covers 48 h, and live route weather covers Open-Meteo's forecast range.
+- **Budgets are per process.** Rate limits and budgets are not distributed. They reset on restart, and multiple workers or instances would each have their own.
+- **Provider permissions for public hosting are not fully confirmed.** See [docs/provider-terms.md](docs/provider-terms.md):
+  - The TomTom key is labelled Evaluation.
+  - Whether a recruitment demo counts as non-commercial use of Open-Meteo is unconfirmed.
+- **Free hosting** may sleep when idle, so the first request after idle can be slow.
 
-## Attribution
+## 22. Provider attribution
 
 - Routing and geocoding © TomTom.
 - Weather data by [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0).
 - Basemap: OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors.
+- Time zones: tzfpy (MIT); boundary data © timezone-boundary-builder contributors (ODbL).

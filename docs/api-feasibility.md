@@ -103,6 +103,11 @@ Findings:
 
 ## C-T. TomTom account, quota and licensing (Evaluation key)
 
+> **G6 update:**
+> - The account owner reports the account plan is **Freemium**, and the key's billing type is shown as **Evaluation**.
+> - The verified facts and the open questions are now in [provider-terms.md](provider-terms.md). That file supersedes the "unconfirmed" rows below where they differ.
+> - Public-demo permission remains unresolved.
+
 | Item | Status |
 |---|---|
 | Authentication | **Confirmed.** The key works for Routing v1 and Search/Geocode v2 |

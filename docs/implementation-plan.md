@@ -63,10 +63,12 @@ Schedule across the 4 days:
 | G3 | 14:32–14:46 (local) | ~14 min (shell timer), including live weather E2E and docs |
 | G4 | 14:53–15:09 (local) | ~16 min (shell timer, to the docs commit), including browser tests, screenshots and one live regression |
 | G5 | 15:28–15:51 (local) | ~22 min (shell timer, to the docs commit), including one live corridor verification and headed screenshots |
-| **Measured agent total** | | **~87 min** |
+| G6 | 16:02–16:20 (local) | ~18 min (transcript timestamps, to the docs commit), including the production container smoke test and one live regression |
+| **Measured agent total** | | **~105 min** |
 
 - Clock times for G2–G5 are taken from the shell-timer start stamps. Earlier rows were logged by hand and only their durations should be relied on.
 - Correction: the G2 entry stated "about 15.2 h remaining", which counted part of G0 twice. Summing the rows above gives about 87 min of measured agent time.
 - **Not measured:** the user's own time (account sign-up, key handling, reading briefs, reviews). It is unknown, so the remaining budget is **at most about 14.6 h** (16 h − 87 min), minus that unmeasured time. It is not an exact figure.
-- G6 (hardening, deployment, walkthrough), submission and the Loom recording remain.
+- **Remaining:** at most about 14.2 h (16 h − ~105 min), minus the user's unmeasured time.
+- **Still to do:** G7 deployment, publishing the repository, the G8 Loom recording and submission.
 
