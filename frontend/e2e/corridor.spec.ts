@@ -267,10 +267,10 @@ test('G6: raw route geometry over 5,000 points is thinned before the corridor re
     expect(r.coordinates[0]).toEqual(raw[0])
     expect(r.coordinates.at(-1)).toEqual(raw.at(-1))
   })
-  // The map still draws the full authoritative geometry.
-  const drawn = await page.evaluate(() =>
-    window.__routeguardMap!.querySourceFeatures('routes').length,
-  )
-  expect(drawn).toBeGreaterThan(0)
+  // The map still draws the full authoritative geometry. Rendering is asynchronous, so
+  // poll the same condition instead of sampling once (a single read raced in CI).
+  await expect
+    .poll(() => page.evaluate(() => window.__routeguardMap!.querySourceFeatures('routes').length))
+    .toBeGreaterThan(0)
   expect(external).toEqual([])
 })

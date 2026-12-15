@@ -158,8 +158,19 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
     await expect(page.getByText('Recommended route')).toBeVisible()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBe(0)
-    const map = await page.getByRole('region', { name: 'Route map' }).boundingBox()
-    const results = await page.getByRole('region', { name: 'Route comparison' }).boundingBox()
+    // Both boxes are read in one evaluation, in page coordinates: on phones the app
+    // smooth-scrolls to the results, and two separate boundingBox() calls could straddle it.
+    const { map, results } = await page.evaluate(() => {
+      const box = (el: Element | null) => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height }
+      }
+      return {
+        map: box(document.querySelector('[aria-label="Route map"]')),
+        results: box(document.getElementById('route-comparison')),
+      }
+    })
     expect(map!.height).toBeGreaterThan(300)
     if (w >= 1280) expect(results!.x).toBeGreaterThan(map!.x + map!.width - 1) // side column
     else expect(results!.y).toBeGreaterThan(map!.y + map!.height - 1) // stacked below
