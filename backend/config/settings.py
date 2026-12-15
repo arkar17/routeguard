@@ -40,6 +40,10 @@ if not SECRET_KEY:
     SECRET_KEY = get_random_secret_key()
 
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+# Render sets the service's own onrender.com host name at runtime (documented default
+# variable), so the deployed host is allowed without guessing it before the service exists.
+if RENDER_HOST := os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip():
+    ALLOWED_HOSTS.append(RENDER_HOST)
 
 if not DEBUG:
     # Refuse unsafe production configuration at startup rather than serving with it.
@@ -170,6 +174,8 @@ ROUTEGUARD_BUDGETS = {
         86_400: env_int("ROUTEGUARD_OPENMETEO_LOCATIONS_PER_DAY", 5_000),
     },
 }
+# Live provider access. Set false to serve only the provider-free demo (fail-closed).
+ROUTEGUARD_LIVE_PROVIDERS = env_bool("ROUTEGUARD_LIVE_PROVIDERS", True)
 ROUTEGUARD_UPSTREAM_CONCURRENCY = env_int("ROUTEGUARD_UPSTREAM_CONCURRENCY", 4)
 
 # Hard request-body ceiling (the corridor endpoint enforces a tighter 600 KB limit).

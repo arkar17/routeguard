@@ -5,15 +5,20 @@ services:
     name: routeguard
     runtime: docker
     plan: free
+    region: oregon
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     envVars:
-      - key: TOMTOM_API_KEY
-        sync: false
+      # Hosted mode: synthetic demo only. Live provider endpoints refuse requests server-side
+      # until provider permission for public use is confirmed (docs/provider-terms.md).
+      # To enable live planning later: set this to "true" and add TOMTOM_API_KEY as a secret
+      # in the Render Dashboard. The key is deliberately not configured while live is off.
+      - key: ROUTEGUARD_LIVE_PROVIDERS
+        value: "false"
       - key: DJANGO_SECRET_KEY
         generateValue: true
-      - key: DJANGO_ALLOWED_HOSTS
-        sync: false # e.g. routeguard.onrender.com
+      # The service's onrender.com host is allowed automatically from Render's
+      # RENDER_EXTERNAL_HOSTNAME; add DJANGO_ALLOWED_HOSTS only for a custom domain.
       - key: DJANGO_DEBUG
         value: "false"
       - key: DJANGO_SECURE_PROXY_SSL_HEADER

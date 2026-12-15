@@ -60,3 +60,23 @@ def test_production_settings_refuse_unsafe_configuration(env, message):
 def test_production_settings_accept_safe_configuration():
     env = {"DJANGO_DEBUG": "false", "DJANGO_SECRET_KEY": "x" * 50, "DJANGO_ALLOWED_HOSTS": "a.test"}
     assert _import_settings(env).returncode == 0
+
+
+def test_render_external_hostname_is_allowed():
+    env = {
+        "DJANGO_DEBUG": "false",
+        "DJANGO_SECRET_KEY": "x" * 50,
+        "RENDER_EXTERNAL_HOSTNAME": "routeguard-test.onrender.com",
+    }
+    probe = "from django.conf import settings; print(settings.ALLOWED_HOSTS)"
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("DJANGO_", "TOMTOM"))}
+    clean.update({"DJANGO_SETTINGS_MODULE": "config.settings", "TOMTOM_API_KEY": "", **env})
+    result = subprocess.run(
+        [sys.executable, "-c", f"import django; django.setup(); {probe}"],
+        env=clean,
+        capture_output=True,
+        text=True,
+        cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "routeguard-test.onrender.com" in result.stdout and "*" not in result.stdout
