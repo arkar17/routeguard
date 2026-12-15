@@ -58,8 +58,8 @@ Schedule across the 4 days:
 |------|-------|------------------|
 | G0 | 11:33–11:42 | ~10 min |
 | G0.1-A | 12:14–12:16 | ~2 min |
-| G0.1-B + G1 | 12:20–12:35 | ~15 min |
+| G0.1-B + G1 | 12:20–12:29 | ~9 min (shell timer) |
 
 - Not measured: the user's own time on account sign-up, key handling and reviews. Count it separately.
-- Remaining budget: **about 15.5 h**, less the user's unmeasured time. G2–G6 plus buffer are planned at 14.5 h. Deployment, GitHub submission and the Loom recording fit in G6 and the buffer.
+- Remaining budget: **about 15.6 h**, less the user's unmeasured time. G2–G6 plus buffer are planned at 14.5 h. Deployment, GitHub submission and the Loom recording fit in G6 and the buffer.
 
