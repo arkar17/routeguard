@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import path, re_path
 
 from routing.api.views import (
     CorridorWeatherView,
@@ -7,6 +7,7 @@ from routing.api.views import (
     GeocodeView,
     HealthView,
     TripPlanView,
+    api_not_found,
 )
 
 urlpatterns = [
@@ -16,4 +17,6 @@ urlpatterns = [
     path("demo/scenario", DemoScenarioView.as_view(), name="demo-scenario"),
     path("demo/corridor", DemoCorridorView.as_view(), name="demo-corridor"),
     path("weather/corridor", CorridorWeatherView.as_view(), name="weather-corridor"),
+    # Unknown API paths get a JSON 404, never the SPA or an HTML page.
+    re_path(r"^.*$", api_not_found, name="api-not-found"),
 ]

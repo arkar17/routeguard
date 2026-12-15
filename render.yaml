@@ -1,0 +1,24 @@
+# Render Blueprint (https://render.com/docs/blueprint-spec). Not applied yet (G7).
+# Secrets are entered in the Render Dashboard (sync: false) or generated; none live here.
+services:
+  - type: web
+    name: routeguard
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: TOMTOM_API_KEY
+        sync: false
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        sync: false # e.g. routeguard.onrender.com
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECURE_PROXY_SSL_HEADER
+        value: "true"
+      # 0 = throttle by the connecting address. Render's X-Forwarded-For hop count is not
+      # documented; verify it before raising this (docs/deployment.md).
+      - key: DJANGO_NUM_PROXIES
+        value: "0"
