@@ -28,11 +28,16 @@ export function LocationSearch({ label, placeholder, value, onChange, error }: L
   if (value) {
     return (
       <div>
-        <span className="block text-xs font-medium text-slate-700">{label}</span>
-        <div className="mt-1 flex items-start justify-between gap-2 rounded-md border border-teal-600/40 bg-teal-50 px-3 py-2">
+        <span className="field-label">{label}</span>
+        <div className="mt-1 flex items-start justify-between gap-2 rounded-md border border-teal-600/40 bg-teal-50/60 px-3 py-2">
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-navy-900">{value.label}</p>
-            <p className="text-[11px] text-slate-500">
+            <p className="flex items-center gap-1.5 truncate text-sm font-semibold text-navy-900">
+              <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 text-teal-600" aria-hidden>
+                <path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span className="truncate">{value.label}</span>
+            </p>
+            <p className="text-[11px] text-muted">
               {value.latitude.toFixed(4)}, {value.longitude.toFixed(4)}
               {value.timezone ? ` · ${value.timezone}` : ' · time zone not resolved'}
             </p>
@@ -44,7 +49,7 @@ export function LocationSearch({ label, placeholder, value, onChange, error }: L
               setText(value.label)
               setOpen(true)
             }}
-            className="shrink-0 rounded px-2 py-0.5 text-xs text-teal-700 hover:bg-teal-100"
+            className="min-h-7 shrink-0 rounded px-2 text-xs font-medium text-teal-700 hover:bg-teal-100"
             aria-label={`Change ${label.toLowerCase()}`}
           >
             Change
@@ -76,7 +81,7 @@ export function LocationSearch({ label, placeholder, value, onChange, error }: L
 
   return (
     <div className="relative">
-      <label htmlFor={id} className="block text-xs font-medium text-slate-700">
+      <label htmlFor={id} className="field-label">
         {label}
       </label>
       <input
@@ -114,16 +119,14 @@ export function LocationSearch({ label, placeholder, value, onChange, error }: L
             setOpen(false)
           }
         }}
-        className={`mt-1 w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-800 ${
-          error ? 'border-rose-400' : 'border-slate-300'
-        }`}
+        className="field mt-1"
       />
       {showList && (
         <ul
           id={listId}
           role="listbox"
           aria-label={`${label} suggestions`}
-          className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg"
+          className="absolute z-30 mt-1 max-h-64 w-full overflow-auto rounded-md border border-line bg-white py-1 shadow-lg"
         >
           {results.map((r, i) => (
             <li
@@ -133,12 +136,12 @@ export function LocationSearch({ label, placeholder, value, onChange, error }: L
               aria-selected={i === active}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => choose(r)}
-              className={`cursor-pointer px-3 py-1.5 text-sm ${
-                i === active ? 'bg-teal-50 text-navy-900' : 'text-slate-700 hover:bg-slate-50'
+              className={`cursor-pointer px-3 py-2 text-sm ${
+                i === active ? 'bg-teal-50 text-navy-900' : 'text-ink hover:bg-slate-50'
               }`}
             >
               <span className="block truncate">{r.label}</span>
-              <span className="block text-[11px] text-slate-400">
+              <span className="block text-[11px] text-muted">
                 {r.result_type}
                 {r.timezone ? ` · ${r.timezone}` : ''}
               </span>
@@ -148,11 +151,11 @@ export function LocationSearch({ label, placeholder, value, onChange, error }: L
       )}
       <p id={`${id}-status`} className="mt-1 min-h-4 text-[11px]" aria-live="polite">
         {error ? (
-          <span className="text-rose-600">{error}</span>
+          <span className="text-rose-700">{error}</span>
         ) : status ? (
-          <span className="text-slate-500">{status}</span>
+          <span className={search.isError ? 'text-rose-700' : 'text-muted'}>{status}</span>
         ) : text.trim() ? (
-          <span className="text-slate-400">Select a result to use this location</span>
+          <span className="text-muted">Not selected yet: choose a result from the list</span>
         ) : null}
       </p>
     </div>

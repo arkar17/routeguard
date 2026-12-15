@@ -33,6 +33,7 @@ interface MapWorkspaceProps {
   selectedRouteId: string | null
   showCheckpoints: boolean
   onSelectRoute: (routeId: string) => void
+  onToggleCheckpoints: (show: boolean) => void
 }
 
 declare global {
@@ -103,25 +104,73 @@ function riskSegmentFeatures(route: PlannedRoute | undefined): FeatureCollection
 }
 
 function fmt(value: number | null | undefined, digits: number, unit: string): string {
-  return value == null ? 'unavailable' : `${value.toFixed(digits)} ${unit}`
+  return value == null ? 'Unavailable' : `${value.toFixed(digits)} ${unit}`
 }
 
-function checkpointPopupLines(c: Checkpoint, zone: string): [string, string][] {
-  const lines: [string, string][] = [
-    ['Distance', `${c.distance_miles.toFixed(1)} mi`],
-    ['ETA', formatInZone(c.eta, zone)],
-  ]
-  if (!c.weather || !c.risk) return [...lines, ['Weather', 'not analysed']]
+function clock(iso: string, zone: string): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
+}
+
+/** Popup built from DOM nodes with textContent only: no HTML string is ever injected. */
+function checkpointPopup(route: PlannedRoute, c: Checkpoint, zone: string, simulated: boolean): HTMLElement {
+  const el = (tag: string, className: string, text?: string) => {
+    const node = document.createElement(tag)
+    node.className = className
+    if (text != null) node.textContent = text
+    return node
+  }
+  const root = el('div', 'w-60 text-xs text-ink')
+  const place = c.is_origin ? ' · origin' : c.is_destination ? ' · destination' : ''
+  root.append(el('p', 'pr-4 font-semibold text-navy-900', `${route.name} · Checkpoint #${c.sequence}${place}`))
+  root.append(el('p', 'text-muted', `${c.distance_miles.toFixed(1)} mi · ETA ${formatInZone(c.eta, zone)}`))
+  if (simulated) root.append(el('p', 'mt-1 font-semibold text-amber-800', 'Simulated weather — demonstration only'))
+
+  if (!c.weather || !c.risk) {
+    root.append(el('p', 'mt-2 text-muted', 'Weather not analysed'))
+    return root
+  }
   const w = c.weather
-  lines.push(
-    ['Risk', riskLabel(c.risk.combined) + (c.risk.dominant_hazards.length && c.risk.combined !== 'low' ? ` (${c.risk.dominant_hazards.join(', ')})` : '')],
-    ['Sustained wind', fmt(w.wind_speed_mph, 1, 'mph') + (w.wind_gust_mph != null ? `, gusts ${w.wind_gust_mph.toFixed(0)} mph` : '')],
-    ['Rainfall', fmt(w.rain_inches_per_hour, 2, 'in/h')],
-    ['Snowfall', fmt(w.snowfall_inches_per_hour, 2, 'in/h')],
-  )
-  if (c.risk.escalation_reason) lines.push(['Cargo rule', c.risk.escalation_reason])
-  if (!w.complete) lines.push(['Missing data', w.missing.join(', ') + ' (risk not treated as Low)'])
-  return lines
+  const risk = c.risk
+  const style = RISK_STYLE[risk.combined]
+  const head = el('p', 'mt-2 flex flex-wrap items-center gap-1.5')
+  const badge = el('span', 'inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 font-semibold')
+  badge.style.background = style.tint
+  badge.style.color = style.ink
+  const dot = el('span', 'size-2 rounded-full')
+  dot.style.background = style.color
+  badge.append(dot, document.createTextNode(`${style.label} risk`))
+  head.append(badge)
+  if (risk.combined !== 'low' && risk.combined !== 'unknown' && risk.dominant_hazards.length) {
+    head.append(el('span', 'text-muted', `from ${risk.dominant_hazards.join(' + ')}`))
+  }
+  root.append(head)
+
+  const table = el('dl', 'mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5')
+  const row = (k: string, v: string, note?: string) => {
+    table.append(el('dt', 'text-muted', k))
+    const dd = el('dd', 'tabular-nums', v)
+    if (note) dd.append(el('span', 'ml-1 text-[10px] text-muted', note))
+    table.append(dd)
+  }
+  row('Sustained wind', fmt(w.wind_speed_mph, 0, 'mph'), w.wind_speed_mph != null ? riskLabel(risk.wind) : undefined)
+  row('Gusts', fmt(w.wind_gust_mph, 0, 'mph'), w.wind_gust_mph != null ? 'info only' : undefined)
+  row('Rainfall', fmt(w.rain_inches_per_hour, 2, 'in/h'), w.rain_inches_per_hour != null ? riskLabel(risk.rain) : undefined)
+  row('Snowfall', fmt(w.snowfall_inches_per_hour, 2, 'in/h'), w.snowfall_inches_per_hour != null ? riskLabel(risk.snow) : undefined)
+  const interval = w.match.precipitation_interval
+  if (interval) row('Forecast hour', `${clock(interval[0], zone)}–${clock(interval[1], zone)}`)
+  root.append(table)
+
+  if (risk.escalation_reason) {
+    root.append(
+      el('p', 'mt-2 rounded bg-rose-50 px-1.5 py-1 text-rose-900', `Cargo rule: ${risk.escalation_reason} (wind alone: ${riskLabel(risk.wind_base)}).`),
+    )
+  }
+  if (!w.complete) {
+    root.append(
+      el('p', 'mt-2 rounded bg-slate-100 px-1.5 py-1', `Missing: ${w.missing.join(', ')}. Combined risk ${riskLabel(risk.combined)}, never assumed Low.`),
+    )
+  }
+  return root
 }
 
 function endpointFeatures(plan: PlanResponse): FeatureCollection<Point> {
@@ -138,34 +187,18 @@ function endpointFeatures(plan: PlanResponse): FeatureCollection<Point> {
   }
 }
 
-function popupContent(lines: [string, string][], title: string): HTMLElement {
-  // Built with DOM nodes (no innerHTML), so labels can never inject markup.
-  const root = document.createElement('div')
-  root.className = 'text-xs'
-  const heading = document.createElement('p')
-  heading.className = 'font-semibold text-navy-900'
-  heading.textContent = title
-  root.append(heading)
-  for (const [k, v] of lines) {
-    const row = document.createElement('p')
-    row.className = 'text-slate-600'
-    row.textContent = `${k}: ${v}`
-    root.append(row)
-  }
-  return root
-}
-
 /**
  * Hosts the one MapLibre instance for the app lifetime. Plans update GeoJSON sources
  * and paint properties in place; the map is never re-created when state changes.
  */
-export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectRoute }: MapWorkspaceProps) {
+export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectRoute, onToggleCheckpoints }: MapWorkspaceProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const planRef = useRef<PlanResponse | null>(plan)
   const onSelectRef = useRef(onSelectRoute)
   // Last fitted extent; re-applied on container resize until the user moves the map.
   const fitRef = useRef<{ bounds: LngLatBounds; userMoved: boolean } | null>(null)
+  const popupRef = useRef<Popup | null>(null)
   const [ready, setReady] = useState(false)
   const [mapError, setMapError] = useState<string | null>(null)
 
@@ -182,6 +215,8 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
       center: CONTIGUOUS_US_CENTER,
       zoom: 3.6,
       attributionControl: { compact: false },
+      // On phones, one-finger drags scroll the page; two fingers move the map.
+      cooperativeGestures: window.matchMedia('(max-width: 767px)').matches,
     })
     mapRef.current = map
     if (import.meta.env.DEV) window.__routeguardMap = map
@@ -221,6 +256,19 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: { 'line-color': ['get', 'color'], 'line-width': 4, 'line-opacity': 0.9 },
       })
+      map.addLayer({
+        id: 'routes-label',
+        type: 'symbol',
+        source: 'routes',
+        layout: {
+          'symbol-placement': 'line',
+          'symbol-spacing': 320,
+          'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 12,
+        },
+        paint: { 'text-color': ['get', 'color'], 'text-halo-color': '#ffffff', 'text-halo-width': 2 },
+      })
       // Selected route only: weather risk drawn inside the route's identity-coloured line.
       map.addLayer({
         id: 'risk-segments',
@@ -253,6 +301,8 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
         },
       })
 
+      map.moveLayer('routes-label') // route names above risk segments and checkpoints
+
       map.on('click', 'routes-line', (e: MapLayerMouseEvent) => {
         const id = e.features?.[0]?.properties?.route_id
         if (typeof id === 'string') onSelectRef.current(id)
@@ -265,15 +315,10 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
         const route = current.routes.find((r) => r.route_id === f.properties.route_id)
         const cp = route?.checkpoints.find((c) => c.sequence === Number(f.properties.sequence))
         if (!route || !cp) return
-        const label = cp.is_origin ? ' (origin)' : cp.is_destination ? ' (destination)' : ''
-        new Popup({ closeButton: true, maxWidth: '280px' })
+        popupRef.current?.remove()
+        popupRef.current = new Popup({ closeButton: true, maxWidth: '280px' })
           .setLngLat(f.geometry.coordinates as [number, number])
-          .setDOMContent(
-            popupContent(
-              checkpointPopupLines(cp, current.departure_timezone),
-              `${route.name} · Checkpoint #${cp.sequence}${label}`,
-            ),
-          )
+          .setDOMContent(checkpointPopup(route, cp, current.departure_timezone, current.mode === 'demo'))
           .addTo(map)
       })
       for (const layer of ['routes-line', 'checkpoints-circle']) {
@@ -294,6 +339,7 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
   useEffect(() => {
     const map = mapRef.current
     if (!ready || !map) return
+    popupRef.current?.remove()
     ;(map.getSource('routes') as GeoJSONSource).setData(plan ? routeFeatures(plan) : EMPTY)
     ;(map.getSource('checkpoints') as GeoJSONSource).setData(plan ? checkpointFeatures(plan) : EMPTY)
     ;(map.getSource('endpoints') as GeoJSONSource).setData(plan ? endpointFeatures(plan) : EMPTY)
@@ -313,9 +359,10 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
     if (!ready || !map) return
     const selected = selectedRouteId ?? NONE
     const isSelected: ExpressionSpecification = ['==', ['get', 'route_id'], selected]
-    map.setPaintProperty('routes-line', 'line-width', ['case', isSelected, 6, 3.5])
-    map.setPaintProperty('routes-line', 'line-opacity', ['case', isSelected, 1, 0.55])
-    map.setPaintProperty('routes-casing', 'line-width', ['case', isSelected, 10, 6])
+    // Selected: identity-coloured band with the risk line inside it. Others: thin, muted.
+    map.setPaintProperty('routes-line', 'line-width', ['case', isSelected, 8, 3.5])
+    map.setPaintProperty('routes-line', 'line-opacity', ['case', isSelected, 1, 0.6])
+    map.setPaintProperty('routes-casing', 'line-width', ['case', isSelected, 12, 6])
     map.setLayoutProperty('routes-line', 'line-sort-key', ['case', isSelected, 1, 0])
     map.setLayoutProperty('routes-casing', 'line-sort-key', ['case', isSelected, 1, 0])
     map.setFilter('checkpoints-circle', ['==', ['get', 'route_id'], selected])
@@ -325,8 +372,17 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
     ;(map.getSource('risk-segments') as GeoJSONSource).setData(riskSegmentFeatures(route))
   }, [ready, plan, selectedRouteId, showCheckpoints])
 
+  const fitAll = () => {
+    const map = mapRef.current
+    const fit = fitRef.current
+    if (!map || !fit) return
+    fit.userMoved = false
+    map.fitBounds(fit.bounds, { padding: 48, duration: 400 })
+  }
+  const hasWeather = Boolean(plan && plan.weather_status !== 'not_requested')
+
   return (
-    <div className="relative h-full min-h-80 overflow-hidden rounded-lg border border-slate-200 bg-slate-200 shadow-sm">
+    <div className="relative h-full min-h-80 overflow-hidden rounded-lg border border-line bg-slate-200 shadow-xs">
       {/* maplibre-gl.css sets `.maplibregl-map { position: relative }`, which would override
           `absolute` on the map element itself and collapse it to 0 px. The map therefore mounts
           into a full-size child of an absolutely positioned wrapper. */}
@@ -339,23 +395,55 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
         </div>
       )}
       {!plan && (
-        <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-white/90 px-3 py-1.5 text-xs text-slate-600 shadow-sm">
-          Routes and checkpoints appear after planning.
+        <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-white/95 px-3 py-1.5 text-xs text-muted shadow-sm">
+          Routes and checkpoints appear after analysis.
+        </div>
+      )}
+      {plan?.mode === 'demo' && (
+        <div className="pointer-events-none absolute top-0 right-12 left-0 truncate rounded-br-md bg-amber-300/95 py-1 pl-3 text-[11px] font-semibold uppercase tracking-wide text-navy-950">
+          Simulated Data — Demonstration Only<span className="hidden sm:inline"> · illustrative geometry</span>
         </div>
       )}
       {plan && (
-        <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-white/90 px-3 py-1.5 text-[11px] text-slate-600 shadow-sm">
-          <span className="mr-2 inline-block size-2 rounded-full bg-navy-900" aria-hidden /> Origin
-          <span className="ml-3 mr-2 inline-block size-2 rounded-full bg-rose-600" aria-hidden /> Destination
+        <div className={`absolute left-3 flex flex-col gap-1.5 ${plan.mode === 'demo' ? 'top-9' : 'top-3'}`}>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={fitAll}
+              className="min-h-8 rounded-md bg-white px-2.5 text-xs font-medium text-ink shadow-sm ring-1 ring-black/5 hover:bg-slate-50"
+            >
+              Fit routes
+            </button>
+            <button
+              type="button"
+              aria-pressed={showCheckpoints}
+              onClick={() => onToggleCheckpoints(!showCheckpoints)}
+              className={`min-h-8 rounded-md px-2.5 text-xs font-medium shadow-sm ring-1 ring-black/5 ${
+                showCheckpoints ? 'bg-navy-900 text-white' : 'bg-white text-ink hover:bg-slate-50'
+              }`}
+            >
+              Checkpoint risk {showCheckpoints ? 'on' : 'off'}
+            </button>
+          </div>
+          <div className="flex w-fit items-center gap-3 rounded-md bg-white/95 px-2.5 py-1 text-[11px] text-ink shadow-sm">
+            <span className="flex items-center gap-1.5">
+              <span className="size-2.5 rounded-full bg-navy-900 ring-2 ring-white" aria-hidden />
+              Origin
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="size-2.5 rounded-full bg-rose-600 ring-2 ring-white" aria-hidden />
+              Destination
+            </span>
+          </div>
         </div>
       )}
-      {plan && showCheckpoints && plan.weather_status !== 'not_requested' && (
-        <div
-          className="pointer-events-none absolute bottom-8 right-3 rounded-md bg-white/90 px-3 py-2 text-[11px] text-slate-700 shadow-sm"
-          aria-label="Weather risk legend"
+      {plan && showCheckpoints && hasWeather && (
+        <details
+          open
+          className="absolute bottom-8 left-3 max-w-[calc(100%-1.5rem)] rounded-md bg-white/95 px-2.5 py-1.5 text-[11px] text-ink shadow-sm"
         >
-          <p className="mb-1 font-medium text-slate-800">Checkpoint weather risk (selected route)</p>
-          <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+          <summary className="cursor-pointer font-semibold">Weather risk (selected route)</summary>
+          <ul className="mt-1 grid grid-cols-3 gap-x-3 gap-y-0.5" aria-label="Weather risk legend">
             {RISK_ORDER.map((c) => (
               <li key={c} className="flex items-center gap-1.5">
                 <span className="size-2.5 rounded-full ring-1 ring-white" style={{ background: RISK_STYLE[c].color }} aria-hidden />
@@ -363,7 +451,7 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
     </div>
   )

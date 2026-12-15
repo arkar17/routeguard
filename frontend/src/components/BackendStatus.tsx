@@ -5,16 +5,16 @@ export function BackendStatus() {
 
   if (isPending) {
     return (
-      <span role="status" className="flex items-center gap-2 text-sm text-slate-300">
+      <span role="status" className="flex items-center gap-2 text-xs text-slate-300">
         <span className="size-2 animate-pulse rounded-full bg-slate-400" aria-hidden />
-        Connecting to API…
+        <span className="hidden lg:inline">Connecting…</span>
       </span>
     )
   }
 
   if (isError) {
     return (
-      <span role="alert" className="flex items-center gap-2 text-sm text-rose-200">
+      <span role="alert" className="flex items-center gap-2 text-xs text-rose-200">
         <span className="size-2 rounded-full bg-rose-400" aria-hidden />
         API unavailable
         <button
@@ -30,9 +30,9 @@ export function BackendStatus() {
   }
 
   return (
-    <span role="status" className="flex items-center gap-2 text-sm text-teal-200">
+    <span role="status" className="flex items-center gap-2 text-xs text-slate-300" title="RouteGuard API reachable">
       <span className="size-2 rounded-full bg-teal-400" aria-hidden />
-      API connected
+      <span className="sr-only lg:not-sr-only">API online</span>
     </span>
   )
 }

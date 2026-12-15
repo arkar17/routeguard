@@ -68,3 +68,6 @@ temp/
 *.bak
 *.log
 logs/
+
+# ---- Local verification artifacts (screenshots, Playwright output) ----
+artifacts/

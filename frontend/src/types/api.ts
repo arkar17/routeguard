@@ -166,7 +166,19 @@ export interface PlannedRoute {
 
 export type WeatherStatus = 'complete' | 'partial' | 'unavailable' | 'not_requested'
 
+export interface DemoInfo {
+  scenario: string
+  /** Always "Simulated Data — Demonstration Only". */
+  label: string
+  title: string
+  description: string
+  available_scenarios: string[]
+}
+
 export interface PlanResponse {
+  /** "demo" responses come only from GET /api/demo/scenario and are synthetic. */
+  mode: 'live' | 'demo'
+  demo?: DemoInfo
   trip_id: string
   origin: PlanLocation
   destination: PlanLocation
@@ -191,7 +203,7 @@ export interface PlanResponse {
   weather_status: WeatherStatus
   weather: {
     provider: string
-    provider_url: string
+    provider_url: string | null
     retrieved_at: string | null
     forecast_window: [string, string] | null
     unique_locations: number

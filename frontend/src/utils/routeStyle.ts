@@ -1,9 +1,9 @@
 /**
- * Route identity colours (blue / cyan / slate). Kept out of the weather-risk palette
- * (green, yellow, orange, red, purple, grey) so route selection and risk never collide.
+ * Route identity colours (blue / violet / dark slate). Disjoint from the weather-risk
+ * palette (teal, yellow, orange, red, maroon, grey) so selection and risk never collide.
  */
-export const ROUTE_COLORS = ['#1d4ed8', '#0891b2', '#475569'] as const
+export const ROUTE_COLORS = ['#2563eb', '#7c3aed', '#334155'] as const
 
 export function routeColor(index: number): string {
-  return ROUTE_COLORS[index % ROUTE_COLORS.length] ?? '#475569'
+  return ROUTE_COLORS[index % ROUTE_COLORS.length] ?? '#334155'
 }

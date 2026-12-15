@@ -94,6 +94,8 @@ export const api = {
   health: (signal?: AbortSignal) => request<HealthResponse>('/health', { signal }),
   geocode: (query: string, signal?: AbortSignal) =>
     request<GeocodeResponse>(`/geocode?${new URLSearchParams({ q: query })}`, { signal }),
+  demoScenario: (name: string, signal?: AbortSignal) =>
+    request<PlanResponse>(`/demo/scenario?${new URLSearchParams({ name })}`, { signal }),
   planTrip: (body: PlanRequest) =>
     request<PlanResponse>('/trips/plan', {
       method: 'POST',
