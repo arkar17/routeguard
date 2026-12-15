@@ -165,6 +165,14 @@ top   += { "weather_status": "complete | partial | unavailable",
 - `combined` is `"unknown"` when weather is incomplete, unless a known hazard is No Travel.
 - `average_risk` is null unless weather coverage is complete.
 - Semantics are in decisions D-22 to D-24.
+- G4: every plan response has `mode: "live"`.
+
+### 4.2a `GET /api/demo/scenario?name=mixed-risk|no-eligible-route` (G4)
+
+- Same response shape as 4.2, plus `mode: "demo"` and a `demo` object (`scenario`, `label: "Simulated Data — Demonstration Only"`, `title`, `description`, `available_scenarios`).
+- Synthetic routing and weather are injected into the real planner (decision D-25), and no provider is called.
+- An unknown `name` returns 400 `validation_error`.
+- Throttled to 30 requests per minute.
 
 ### 4.3 `POST /api/weather/corridor`
 

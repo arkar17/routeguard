@@ -24,8 +24,8 @@ Built for the Spotter AI Full Stack Developer assessment.
 | G0.1 TomTom live validation | Done. Truck routing returns 3 distinct routes with cumulative timing |
 | G1 Foundation | Done. Health endpoint, app shell, CI |
 | G2 Routing and checkpoints | Done. Location search, truck routes, checkpoints with ETAs, route map |
-| **G3 Weather, risk and recommendation** | **Done.** Checkpoint forecasts, risk levels, exposure miles, eligibility, recommended route |
-| G4 Core UI | Planned |
+| G3 Weather, risk and recommendation | Done. Checkpoint forecasts, risk levels, exposure miles, eligibility, recommended route |
+| **G4 Professional UI and demo scenario** | **Done.** Responsive dashboard, map and checkpoint details, labelled demo, browser tests |
 | G5 Corridor heatmap and slider | Planned |
 | G6 Hardening, deploy and walkthrough | Planned |
 
@@ -33,9 +33,28 @@ What works today:
 - Search and select an origin and destination. Ambiguous names list every match; nothing is auto-selected.
 - Choose an origin-local departure. The time zone is resolved from the origin, shown, and can be overridden.
 - Plan up to three TomTom truck routes, and compare distance, drive time, arrival and truck compatibility.
-- See checkpoints every 10, 25 or 50 miles, each with its own ETA, on the map.
+- See checkpoints every 10, 25 or 50 miles, each with its own ETA and forecast, on the map.
+- Get weather risk per checkpoint and per route (miles at each level), eligibility, and a recommended route with a plain-language reason.
+- Open **Demo scenario** in the header to see every risk level, a cargo escalation, an ineligible route and a "no recommended route" case.
 
-Weather is shown as **"Weather analysis pending"**. There are no risk levels and no recommendation until G3.
+**Not yet built (G5):** the corridor weather heatmap and its 0–48 h forecast slider. That area is shown as a disabled placeholder.
+
+### Interface
+- **Layout:**
+  - From 1280 px: three columns (planner | map | route comparison), each side column scrolling on its own.
+  - 768–1279 px: planner beside the map, with results below.
+  - Phones: stacked, with a map at least 340 px tall that uses two-finger gestures so the page still scrolls.
+- **Recommended vs selected:** "Recommended" is the backend's ranking. "Viewing on map" is only the route you are inspecting; selecting a route never changes the recommendation.
+- **Accessibility (smoke-checked, not a formal WCAG audit):**
+  - Labelled fields with errors linked to them, a keyboard combobox for location search, visible focus, and status/alert announcements.
+  - Risk is always shown as text next to its colour; text colours have at least 4.5:1 contrast.
+  - Animations are reduced when the system asks for reduced motion.
+
+### Demonstration mode
+- `GET /api/demo/scenario?name=mixed-risk|no-eligible-route` feeds original synthetic routes and weather through the **same** pipeline as live planning: checkpoints, ETA matching, thresholds, cargo rules, exposure, eligibility and ranking. Nothing is hard-coded.
+- It makes no TomTom or Open-Meteo calls; only basemap tiles are loaded.
+- Every view is labelled **"Simulated Data — Demonstration Only"**. The route geometry is illustrative, not navigation guidance.
+- It is never used as a fallback for live planning. Use "Return to live planning" to leave it.
 
 Design documents are in [`docs/`](docs/):
 - [requirements](docs/requirements.md)
@@ -109,9 +128,14 @@ cd frontend
 npm run lint
 npm run typecheck
 npm run build
+npm run test:e2e   # Playwright browser journeys
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same steps. It needs no TomTom credential and uses no provider quota.
+- `npm run test:e2e` uses the installed Google Chrome, so no browser is downloaded.
+- It starts the backend with the TomTom key blanked, mocks the live endpoints in the browser, and takes its data from the provider-free demo endpoint.
+- Screenshots and Playwright output go to the gitignored `artifacts/` folder.
+
+CI (`.github/workflows/ci.yml`) runs the backend and frontend checks above (not the browser journeys). It needs no TomTom credential and uses no provider quota.
 
 ## API
 
@@ -120,6 +144,7 @@ CI (`.github/workflows/ci.yml`) runs the same steps. It needs no TomTom credenti
 | GET | `/api/health` | Liveness: `{"status":"ok","service":"routeguard-api"}`. No external calls |
 | GET | `/api/geocode?q=` | TomTom location search: normalized candidates with time zones (60/min per IP) |
 | POST | `/api/trips/plan` | Truck routes with checkpoints and ETAs, checkpoint weather risk, exposure miles, eligibility and the recommendation (10/min per IP) |
+| GET | `/api/demo/scenario?name=` | Labelled synthetic scenario through the real engine; no provider calls (30/min per IP) |
 
 Contracts, limits and error codes are in [docs/architecture.md](docs/architecture.md#4-api-contracts). `/api/weather/corridor` is planned for G5.
 

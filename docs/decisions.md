@@ -28,6 +28,8 @@ Status values: **Proposed** means it needs engineering review. **Accepted** mean
 | D-22 | Weather variables, units and forecast matching | Accepted (G3) |
 | D-23 | Risk, missing weather, exposure, eligibility and ranking | Accepted (G3) |
 | D-24 | Weather request budget and batching | Accepted (G3) |
+| D-25 | Demonstration mode through the real engine | Accepted (G4) |
+| D-26 | Dashboard layout, tokens and verification approach | Accepted (G4) |
 
 ---
 
@@ -239,4 +241,51 @@ OpenFreeMap "positron", a light style that makes risk colours stand out. No key 
 - **Request size:** 5 variables over the trip window only (a Chicago–Nashville trip is 11 hours, not 16 days). Open-Meteo bills more than 10 variables or more than 2 weeks as several calls, so each request stays well inside one call per location by those rules. How multi-location requests count against the quota is still undocumented.
 - **Caching:** none. Forecasts are fetched per plan and not persisted.
 - **Failure handling:** a weather failure never discards the routes. Weather status becomes `partial` or `unavailable`, the affected checkpoints are Unknown, and no route can be recommended without complete weather.
+
+### D-24 addendum: weather location mapping (G4 review)
+- **What Open-Meteo returns:** the coordinate of the model grid cell, not the requested point. The default models are about 0.1–0.25° grids, and Open-Meteo may pick a neighbouring cell with a better elevation match. Treating the 0.5° check as proof of correct mapping would therefore be wrong.
+- **The gap:** checkpoints 10 mi apart (about 0.15°) cannot be told apart by grid distance, so a swapped `location_id` would pass the 0.5° check.
+- **The fix:**
+  - The client now requires a location's position in the response and its `location_id` to agree (the first object has no id and is position 0).
+  - Any mismatch makes that location Unknown; it is never re-mapped.
+  - The 0.5° bound stays only as a sanity check against a grossly wrong cell. No tighter tolerance is used, because that could reject legitimate grid cells.
+- **Remaining limitation:** a checkpoint's weather represents its whole grid cell (about 10–25 km), not the exact roadside point.
+
+### D-25 Demonstration mode (G4)
+- `GET /api/demo/scenario` calls `plan_trip` with two synthetic stand-ins: `DemoRoutingClient`, which returns TomTom-shaped, self-consistent geometry and progress, and `DemoWeatherClient`, which returns hourly series from circular weather zones.
+- Everything downstream is production code: normalisation, checkpoints and ETAs, forecast matching, risk thresholds, cargo escalation, aggregation, eligibility, ranking and the serializer.
+- **`mixed-risk`** (35,000 lb cargo):
+  - Route A: Moderate only. Recommended.
+  - Route B: fastest, with High and Severe miles. Eligible, rank 2.
+  - Route C: 48 mph wind escalated to No Travel by the over-30,000 lb rule, plus missing rainfall. Ineligible.
+- **`no-eligible-route`** (20,000 lb cargo): a 56 mph band, which is No Travel for any load.
+- **Labelling:** the response says `mode: "demo"` and carries the label, weather provider "Simulated weather …", no provider URL and no retrieval time. The UI labels the header banner, a map strip, every popup and the footer.
+- **Separation from live:** live responses carry `mode: "live"`, and demo data is held in a separate query, so it can never fill a live result.
+
+### D-26 Dashboard layout, tokens and verification (G4)
+- **Layout:** map-first, one MapLibre instance for the app's lifetime. Responsive CSS grid, with no separate mobile app.
+- **Colour:**
+  - Risk fills use the brief's palette; text uses darker variants with at least 4.5:1 contrast.
+  - Route identities are blue, violet and dark slate, outside the risk palette. On the selected route, risk is drawn inside its identity-coloured band.
+  - The muted text colour was darkened from #64748b to #5a6a7e for 4.5:1 on the canvas background.
+- **Fonts:** system font stack, so no web-font requests.
+- **Popups:** built from DOM nodes with `textContent` only, never HTML strings.
+- **Browser tests:**
+  - Playwright 1.66 with `channel: chrome`, so no browser download.
+  - Live endpoints are always mocked in the page, and any unmocked call fails.
+  - The data is the demo endpoint's output, relabelled as live in the test fixtures only.
+- **Measured (local, one machine; not a performance guarantee):**
+
+  | Measure | Value |
+  |---|---|
+  | Initial JS | 291 KB (90.5 KB gzip) |
+  | Lazy map chunk | 1.1 MB (305 KB gzip) |
+  | Live plan response | about 500 KB raw |
+  | Demo response | 81 KB (17 KB gzip) |
+  | Results rendered after the response | 82 ms |
+  | Map idle (incl. 600 ms fit animation and tiles) | 1.5 s |
+  | Route switch to map idle | 20–33 ms |
+  | JS heap | 33 MB |
+
+- **Production follow-up (G6):** HTTP compression, and possibly geometry simplification that keeps the risk-segment boundaries.
 
