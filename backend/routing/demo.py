@@ -96,6 +96,46 @@ def weather_at(zones: Sequence[Zone], lat: float, lon: float) -> Weather:
     return CALM
 
 
+# The scenario zones are at full strength from 1 h before departure to 9 h after it (the
+# whole trip), so route ETA risk is exactly as designed. Outside that window they fade, and
+# a north-south storm band sweeps west to east every 24 h, so the corridor timeline shows
+# weather changing over hours 0-48.
+TRIP_WINDOW_H = (-1.0, 9.0)
+STORM_QUIET_H = (-2.0, 10.0)
+STORM_BAND: tuple[tuple[float, Weather], ...] = (
+    (0.18, (58.0, 0.2, 1.4)),  # core: No Travel wind for any load, High snow
+    (0.4, (40.0, 0.3, 0.8)),  # High wind and rain, Moderate snow
+    (0.65, (27.0, 0.12, 0.0)),  # Moderate
+)
+
+
+def _blend(base: Weather, target: Weather, f: float) -> Weather:
+    return tuple(
+        None if t is None else (b or 0.0) + f * (t - (b or 0.0))
+        for b, t in zip(base, target, strict=True)
+    )  # type: ignore[return-value]
+
+
+def world_weather(zones: Sequence[Zone], lat: float, lon: float, phase_h: float) -> Weather:
+    """Synthetic weather at a place and time (hours relative to departure)."""
+    weather = weather_at(zones, lat, lon)
+    lo, hi = TRIP_WINDOW_H
+    if weather is not CALM and not lo <= phase_h <= hi:
+        distance = lo - phase_h if phase_h < lo else phase_h - hi
+        weather = _blend(CALM, weather, max(0.25, 1 - distance / 12))
+    q_lo, q_hi = STORM_QUIET_H
+    if (phase_h < q_lo or phase_h > q_hi) and 35.0 <= lat <= 43.5:
+        center = -93.0 + ((phase_h + 48) % 24) * (10 / 24)
+        offset = abs(lon - center)
+        for reach, band in STORM_BAND:
+            if offset <= reach:
+                # Trailing northern edge of the core: rainfall data missing (Unknown).
+                if reach == 0.4 and lat > 42.0 and lon < center:
+                    return (band[0], None, band[2])
+                return band
+    return weather
+
+
 def _route_payload(index: int, departure: datetime) -> dict:
     control, speed = ROUTES[index]
     points = [_bezier(control, i / (POINTS_PER_ROUTE - 1)) for i in range(POINTS_PER_ROUTE)]
@@ -143,26 +183,34 @@ class DemoRoutingClient:
 class DemoWeatherClient:
     """Stands in for OpenMeteoClient.fetch: hourly series over the same window, from zones."""
 
-    def __init__(self, zones: Sequence[Zone], now: Callable[[], datetime]):
-        self._zones, self._now = zones, now
+    def __init__(self, zones: Sequence[Zone], now: Callable[[], datetime], departure: datetime):
+        self._zones, self._now, self._departure = zones, now, departure
 
     def fetch(self, locations, etas) -> WeatherFetchResult:
         start, end = forecast_window(etas, self._now())
         hours = int((end - start) / timedelta(hours=1)) + 1
         times = tuple(start + timedelta(hours=h) for h in range(hours))
+        phases = [(t - self._departure) / timedelta(hours=1) for t in times]
         series = []
         for lat, lon in locations:
-            wind, rain, snow = weather_at(self._zones, lat, lon)
+            rows = [world_weather(self._zones, lat, lon, ph) for ph in phases]
             series.append(
                 HourlySeries(
                     times=times,
-                    wind_mph=(wind,) * hours,
-                    rain_in=(rain,) * hours,  # per-hour accumulation, 1 h intervals
-                    snow_in=(snow,) * hours,
-                    gust_mph=(None if wind is None else wind * 1.4,) * hours,
+                    wind_mph=tuple(r[0] for r in rows),
+                    rain_in=tuple(r[1] for r in rows),  # per-hour accumulation, 1 h intervals
+                    snow_in=tuple(r[2] for r in rows),
+                    gust_mph=tuple(None if r[0] is None else r[0] * 1.4 for r in rows),
                 )
             )
         return WeatherFetchResult(series, start, end, self._now(), http_requests=0)
+
+
+def demo_route_points() -> list[list[LatLon]]:
+    return [
+        [_bezier(control, i / (POINTS_PER_ROUTE - 1)) for i in range(POINTS_PER_ROUTE)]
+        for control, _ in ROUTES
+    ]
 
 
 def demo_request(name: str, now: datetime) -> PlanRequest:

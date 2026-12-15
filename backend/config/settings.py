@@ -106,4 +106,12 @@ LOGGING = {
 }
 
 # Abuse protection for endpoints that spend provider quota (in-memory, per client IP).
-REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {"geocode": "60/min", "plan": "10/min", "demo": "30/min"}
+REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {
+    "geocode": "60/min",
+    "plan": "10/min",
+    "demo": "30/min",
+    "corridor": "6/min",
+}
+
+# Hard request-body ceiling (the corridor endpoint enforces a tighter 600 KB limit).
+DATA_UPLOAD_MAX_MEMORY_SIZE = 1_000_000

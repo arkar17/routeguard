@@ -332,3 +332,97 @@ def serialize_plan(plan: TripPlan) -> dict:
             "conditions. Driver rest breaks are not modelled."
         ),
     }
+
+
+# --- G5: corridor weather -----------------------------------------------------------------
+
+CORRIDOR_MAX_POINTS = 5_000
+
+
+class CorridorRouteSerializer(serializers.Serializer):
+    coordinates = serializers.ListField(
+        child=serializers.ListField(child=serializers.FloatField(), min_length=2, max_length=2),
+        min_length=2,
+        max_length=CORRIDOR_MAX_POINTS,
+    )
+
+    def validate_coordinates(self, value):
+        for lon, lat in value:
+            if not (math.isfinite(lon) and math.isfinite(lat)) or abs(lat) > 90 or abs(lon) > 180:
+                raise serializers.ValidationError("Coordinates must be finite [lon, lat] pairs.")
+        return value
+
+
+class CorridorRequestSerializer(serializers.Serializer):
+    """Route geometry already returned by /api/trips/plan; no new routing request is made."""
+
+    routes = CorridorRouteSerializer(many=True, allow_empty=False, max_length=3)
+    load_weight_lb = serializers.FloatField(min_value=0, max_value=200_000)
+
+    def validate_load_weight_lb(self, value):
+        if not math.isfinite(value):
+            raise serializers.ValidationError("Cargo weight must be a finite number.")
+        return value
+
+    def route_points(self) -> list[list[LatLon]]:
+        return [
+            [LatLon(lat, lon) for lon, lat in r["coordinates"]]
+            for r in self.validated_data["routes"]
+        ]
+
+
+def serialize_corridor(fc, *, mode: str, attribution: str) -> dict:
+    """Geometry once (GeoJSON, feature id = index into ``cells``); per-cell arrays of 49
+    values aligned with ``forecast_hours``. null = unavailable; risk null = Unknown."""
+    cells = fc.corridor.cells
+    return {
+        "mode": mode,
+        "forecast_reference_at": _iso(fc.reference_at),
+        "retrieved_at": _iso(fc.retrieved_at) if fc.retrieved_at and mode == "live" else None,
+        "forecast_hours": list(range(len(fc.frame_times))),
+        "frame_times": [_iso(t) for t in fc.frame_times],
+        "weather_status": fc.status,
+        "units": {"wind": "mph", "rain": "in/h", "snow": "in/h"},
+        "risk_levels": ["low", "moderate", "high", "severe", "no_travel"],
+        "sampling": {
+            "cell_count": len(cells),
+            "grid_resolution_km": round(fc.corridor.cell_km, 2),
+            "corridor_half_width_km": round(fc.corridor.half_width_km, 2),
+            "method": "Square-km grid cells whose centre lies within the half-width of any route",
+        },
+        "request": {
+            "locations": len(cells),
+            "variables": fc.variable_count,
+            "hours_requested": len(fc.frame_times) + 1,  # one leading hour for hour 0 rainfall
+            "http_requests": fc.http_requests,
+        },
+        "geometry": {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "id": i,
+                    "properties": {"cell_id": c.id},
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[[round(x, 5), round(y, 5)] for x, y in c.ring]],
+                    },
+                }
+                for i, c in enumerate(cells)
+            ],
+        },
+        "cells": [
+            {
+                "id": c.id,
+                "center": [round(c.center.lon, 5), round(c.center.lat, 5)],
+                "wind_mph": [_opt(v, 1) for v in s.wind_mph],
+                "rain_in_per_hour": [_opt(v, 3) for v in s.rain_in],
+                "snow_in_per_hour": [_opt(v, 3) for v in s.snow_in],
+                "risk": s.risk,
+            }
+            for c, s in zip(cells, fc.series, strict=True)
+        ],
+        "warnings": fc.warnings,
+        "attribution": attribution,
+        "timings_ms": {k: round(v, 1) for k, v in fc.timings_ms.items()},
+    }
