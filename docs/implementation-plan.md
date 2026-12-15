@@ -23,7 +23,7 @@ Target: Python 3.13 via uv (Django 6.1.4 supports 3.12–3.14), npm, Vite + Reac
 | **G0.1-A** Secure env prep | `.gitignore`, `backend/.env` (empty), `.env.example`, provider docs → TomTom | Secrets ignored, verified in an isolated repo | done |
 | **G0.1-B** TomTom live verification | 6 live requests. Truck routing v1 with 3 distinct routes, cumulative progress, geocoding ambiguity | D-2, D-3 and D-4 confirmed | done |
 | **G1** Foundation | `git init`. uv Django project, env settings, DRF, `/api/health`, tests. Vite React-TS with Tailwind, TanStack Query, MapLibre on OpenFreeMap, app shell, typed API client, dev proxy. ESLint and CI | Both apps run. The health check works through the proxy. Lint, typecheck, build and tests pass | done |
-| **G2** Routing | TomTom geocode and routing clients. Point concatenation, checkpoints, breakpoint ETA. `/api/geocode`. Plan endpoint without weather. Recorded fixtures | A live Chicago → Denver request returns 1–3 routes with checkpoints and plausible ETAs. Unit tests pass | 3.0 |
+| **G2** Routing | Geocode and plan endpoints, checkpoint/ETA engine, search UI, route list, map layers. Remediations R-01 to R-05 | Live Chicago → Nashville: 3 distinct truck routes, exact endpoint reconciliation. 84 tests pass | done |
 | **G3** Weather and risk | Open-Meteo client (POST, chunking, cache). Hour matching. Risk engine, aggregation and recommender. Boundary test table | The plan endpoint returns full risk and a recommendation. Every boundary test passes. A recorded-fixture test covers a No Travel route | 3.0 |
 | **G4** Core UI | Trip form with ambiguity picker. Route and checkpoint layers. Route list and summary. Popups, selection, legend, attribution, error states | End-to-end flow works in the browser against live APIs | 3.5 |
 | **G5** Corridor heatmap | Corridor grid service and endpoint. Cell layer. 49-frame slider using feature-state. Variable toggle | Slider scrubs at ≥ 50 fps with no network activity. Labels distinguish ETA risk from hourly weather | 2.5 |
@@ -59,7 +59,8 @@ Schedule across the 4 days:
 | G0 | 11:33–11:42 | ~10 min |
 | G0.1-A | 12:14–12:16 | ~2 min |
 | G0.1-B + G1 | 12:20–12:29 | ~9 min (shell timer) |
+| G2 | 12:30–(commit) | ~14 min (shell timer), including live E2E and the R-04 fix |
 
 - Not measured: the user's own time on account sign-up, key handling and reviews. Count it separately.
-- Remaining budget: **about 15.6 h**, less the user's unmeasured time. G2–G6 plus buffer are planned at 14.5 h. Deployment, GitHub submission and the Loom recording fit in G6 and the buffer.
+- Remaining budget: **about 15.2 h**, less the user's unmeasured time. G2–G6 plus buffer are planned at 14.5 h. Deployment, GitHub submission and the Loom recording fit in G6 and the buffer.
 

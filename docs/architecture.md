@@ -60,50 +60,79 @@ The domain modules have no Django or HTTP imports, which keeps them deterministi
 
 All times are ISO-8601 UTC (`Z`). Distances are in miles and durations in seconds.
 
-### 4.1 `GET /api/geocode?q=<text>`
+### 4.1 `GET /api/geocode?q=<text>` (implemented in G2)
+
+- `q` is 2–120 characters, with no control characters. Invalid input returns 400 and makes no upstream call.
+- The backend calls TomTom `/search/2/geocode/{q}.json` with `countrySet=US` and `limit=5`.
+- Accepted result types are Geography, Street, Point Address, Address Range and Cross Street. Nothing is auto-selected, so ambiguous names such as "Springfield" return every match.
+- `timezone` is resolved offline with tzfpy. Offshore `Etc/*` zones count as unresolved (`null`).
 
 ```json
-200 { "candidates": [ { "label": "Chicago, IL, United States", "lat": 41.88, "lng": -87.63, "result_type": "locality" } ] }
+200 { "query": "Springfield",
+      "results": [ { "id": "…", "label": "Springfield, MO", "latitude": 37.2155, "longitude": -93.2924,
+                     "country_code": "US", "country": "United States", "region": "Missouri",
+                     "municipality": "Springfield", "result_type": "Municipality",
+                     "confidence": 1.0, "timezone": "America/Chicago" } ] }
 ```
 
-### 4.2 `POST /api/trips/plan`
+### 4.2 `POST /api/trips/plan` (implemented in G2; weather in G3)
 
 Request:
 
 ```json
-{ "origin": { "query": "Chicago, IL" } | { "lat": 41.88, "lng": -87.63, "label": "…" },
-  "destination": { … },
-  "departure_time": "2026-12-16T14:00:00Z",
-  "cargo_weight_lb": 42000,
-  "checkpoint_interval_mi": 25 }
+{ "origin":      { "label": "Chicago, IL",   "latitude": 41.883229, "longitude": -87.632398 },
+  "destination": { "label": "Nashville, TN", "latitude": 36.1663493, "longitude": -86.7790541 },
+  "departure_local": "2026-12-16T08:00:00",
+  "departure_timezone": "America/Chicago",
+  "load_weight_lb": 20000,
+  "checkpoint_interval_miles": 25 }
 ```
 
-Response `200`:
+Validation and limits. Every check runs before any upstream call.
+
+| Field | Rule |
+|---|---|
+| Coordinates | Finite, with valid latitude and longitude ranges |
+| Origin vs destination | At least 500 m apart, and at most 4,000 mi in a straight line |
+| `departure_local` | Naive origin-local wall time, interpreted only in `departure_timezone` (IANA) |
+| DST | Gap and overlap times are rejected with `nonexistent_local_time` / `ambiguous_local_time` |
+| Departure window | From now − 5 min to now + 14 days |
+| `load_weight_lb` | Finite, between 0 and 200,000. Above 45,000 lb cargo (80,000 lb gross) it is flagged, never clamped |
+| `checkpoint_interval_miles` | One of 10, 25 or 50 |
+
+Limits on provider data:
+
+| Item | Limit |
+|---|---|
+| Routes | At most 3 |
+| Points per route | At most 50,000 |
+| Route length | At most 6,000 km |
+| Checkpoints | At most about 375 (length ÷ 10 mi) |
+
+Rate limits (DRF scoped throttles, per client IP, in-memory): `plan` 10/min, `geocode` 60/min.
+
+Response (abridged):
 
 ```json
-{
-  "generated_at": "…",
-  "inputs": { …echo…, "assumed_tare_lb": 35000, "routing_vehicle_weight_kg": 34927 },
-  "routes": [{
-    "id": "r0", "label": "Route A",
-    "geometry": { "type": "LineString", "coordinates": [[lng, lat], …] },
-    "summary": { "distance_mi": 1003.4, "duration_s": 53120,
-                 "departure_time": "…", "arrival_time": "…" },
-    "risk": { "miles_by_level": { "low": 900.1, "moderate": 80.0, "high": 23.3, "severe": 0, "no_travel": 0 },
-              "weighted_avg": 1.124, "max_level": "high",
-              "coverage_complete": true, "eligible": true, "ineligible_reasons": [] },
-    "checkpoints": [{
-      "seq": 0, "distance_mi": 0.0, "lat": 41.88, "lng": -87.63, "eta": "…",
-      "weather": { "wind_mph": 12.3, "gust_mph": 20.1, "rain_in": 0.0, "snow_in": 0.12,
-                   "wind_hour": "…", "precip_hour": "…" } | null,
-      "risk": { "wind_base": "low", "wind": "low", "cargo_escalated": false,
-                "rain": "low", "snow": "low", "combined": "low" } | null,
-      "attributed_miles": 12.5 }]
-  }],
-  "recommendation": { "route_id": "r1" | null, "rank": ["r1","r0"], "reason": "Fewest severe miles (0.0) …" },
-  "notices": [ "Routing provider returned 2 routes" ],
-  "attribution": [ "TomTom", "Open-Meteo.com (CC BY 4.0)" ]
-}
+{ "trip_id": "…", "departure_at": "2026-12-16T14:00:00Z", "departure_timezone": "America/Chicago",
+  "destination_timezone": "America/Chicago", "load_weight_lb": 20000, "checkpoint_interval_miles": 25,
+  "vehicle": { "assumed_empty_weight_lb": 35000, "reference_gross_limit_lb": 80000, "axles": 5,
+               "trailers_assumed": 1, "combined_weight_lb": 55000, "routing_weight_kg": 24948,
+               "exceeds_reference_gross_limit": false },
+  "route_count": 3, "requested_route_count": 3, "warnings": [], "weather_status": "not_implemented",
+  "routes": [ { "route_id": "route-1", "provider_index": 0, "name": "Route A",
+                "distance_m": 772029, "duration_s": 26171, "no_traffic_duration_s": …, "traffic_delay_s": …,
+                "departure_at": "…Z", "arrival_at": "…Z",
+                "geometry": { "type": "LineString", "coordinates": [[-87.632398, 41.883229], …] },
+                "timing_source": "provider_progress", "timing_breakpoint_count": 90,
+                "truck_compatibility": "compatible", "unsupported_sections": [], "warnings": [],
+                "eligibility_inputs": { "truck_compatible": true, "within_reference_weight": true, "provider_timing": true },
+                "checkpoint_count": 21,
+                "checkpoints": [ { "checkpoint_id": "route-1-cp000", "sequence": 0, "latitude": 41.883229,
+                                   "longitude": -87.632398, "distance_m": 0.0, "distance_miles": 0.0,
+                                   "travel_time_s": 0.0, "eta": "2026-12-16T14:00:00Z", "is_origin": true,
+                                   "is_destination": false, "attributed_distance_m": 20116.8 }, … ] } ],
+  "disclaimer": "Truck routing uses TomTom restriction data … not a guarantee of legal compliance." }
 ```
 
 ### 4.3 `POST /api/weather/corridor`
@@ -138,10 +167,11 @@ Arrays are flat and frame-major. About 600 cells × 49 hours × 4 fields is roug
 | Status | Code | Meaning |
 |--------|------|---------|
 | 400 | `validation_error` | Request failed validation |
-| 409 | `ambiguous_location` | More than one geocoding match |
-| 422 | `location_not_found` or `no_route` | Nothing to work with |
-| 502 | `upstream_error` (provider named in details) | A provider failed |
-| 503 | `upstream_rate_limited` | Upstream 429 |
+| 422 | `no_route` | TomTom found no truck route (`NO_ROUTE_FOUND`) or none was usable |
+| 502 | `provider_auth_failed`, `provider_rejected_request`, `provider_invalid_response` | Credentials or allowance refused (401/403, not retried), request rejected, or malformed data |
+| 504 | `provider_timeout` | Bounded timeouts: geocode 8 s, route 20 s, one retry |
+| 503 | `provider_rate_limited`, `provider_unavailable` | Upstream 429 (Retry-After passed through, short waits retried once) or 5xx/connection failure (retried once) |
+| 429 | `rate_limited` | RouteGuard's own per-IP throttle |
 | 500 | `config_error` | Missing `TOMTOM_API_KEY`, detected at startup and per request |
 
 ## 5. Frontend

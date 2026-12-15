@@ -23,6 +23,8 @@ Status values: **Proposed** means it needs engineering review. **Accepted** mean
 | D-17 | Heatmap applies the cargo rule | Proposed |
 | D-18 | Routing and geocoding provider: TomTom Routing v1 and Search Geocode v2 | **Accepted, verified live 2026-12-15** |
 | D-19 | No database, no auth apps; DEBUG-only throwaway SECRET_KEY | Accepted (G1) |
+| D-20 | Origin time zone from coordinates (tzfpy), shown and overridable | Accepted (G2) |
+| D-21 | Map container layout and lazy-loaded map chunk | Accepted (G2) |
 
 ---
 
@@ -150,3 +152,30 @@ OpenFreeMap "positron", a light style that makes risk colours stand out. No key 
 - `DJANGO_DEBUG` defaults to **false**. If `DJANGO_SECRET_KEY` is empty, a throwaway per-process key is used **only when DEBUG is true**. Otherwise startup fails.
 - Tests use `config.settings_test`. It sets a test-only secret and blanks `TOMTOM_API_KEY` before the base settings load, so tests never see the real key.
 - TypeScript is pinned to 6.0.x, because typescript-eslint 8.76 supports TypeScript < 6.1. Vite's template defaulted to TS 7 and oxlint. Oxlint was replaced by ESLint, as the brief requires.
+
+### D-20 Departure time zone (remediation R-01)
+- The departure is entered as an **origin-local** date and time. Its zone is an explicit IANA name:
+  - By default it is resolved from the selected origin's coordinates with **tzfpy** (MIT licence, about a 2.6 MB wheel, no dependencies, offline). Its boundary data comes from timezone-boundary-builder, which is ODbL-licensed.
+  - The zone is shown next to the time, and the user can override it.
+  - `Etc/*` results (offshore) are treated as unresolved, so the user must choose a zone.
+- The browser's own zone is never used. A live check with Chrome set to `Asia/Bangkok` sent `America/Chicago`, and 08:00 on 16 Dec resolved to 14:00Z.
+- Conversion uses `zoneinfo`, with `tzdata` pinned so slim deployment images still work. Spring-forward gap times and fall-back overlap times are rejected with explicit codes, never shifted silently.
+- ETAs are UTC instants. The UI formats them in the origin zone, and arrivals in the destination zone.
+
+### D-21 Map layout and bundle (remediations R-04, R-05)
+- **R-04 root cause.** `maplibre-gl.css` sets `.maplibregl-map { position: relative }`, which overrode the container's Tailwind `absolute inset-0`. The container collapsed to 0 px and clipped the canvas, which is why the basemap looked blank in G1.
+  - The map now mounts into a full-size child of an absolutely positioned wrapper.
+  - Verified in headed Chrome: hardware WebGL (ANGLE Metal), style and tiles loaded, basemap, routes, checkpoints and popup visible, attribution visible, and no console errors.
+- The map re-fits to the routes when its container resizes, until the user pans or zooms.
+- **R-05.** `MapWorkspace` is lazy-loaded, which cut the initial JS from 1,347 KB to 277 KB (86 KB gzipped). The MapLibre chunk itself (1.1 MB, 303 KB gzipped) still triggers Vite's warning. The warning stays visible: the earlier threshold override was removed. Further optimisation is planned for G4–G6.
+
+### D-4 addendum (G2 implementation)
+- Checkpoint targets are 0, k × interval, and the exact final length. An interior target within 1 m of the end merges into the final checkpoint.
+- Geometry distance (haversine) is reconciled onto TomTom's `progress` distance anchors per stretch, so it matches TomTom exactly at every anchor and at the destination. Repeated points add zero distance. Zero-length stretches are spread evenly by point index.
+- Breakpoints are validated before use:
+  - The first entry is (0, 0, 0) and the last is (last point, length ± 1 m, duration ± 1 s).
+  - Indices strictly increase, and distances and times never decrease.
+  - If validation fails, the route keeps **labelled** approximate average-speed timing (`timing_source`).
+- Where several breakpoints share one distance, the **latest** time is used. This also guarantees the formula never divides by zero.
+- The destination ETA equals departure plus `travelTimeInSeconds`. The live check matched TomTom's `arrivalTime` to 0 s on all three routes.
+

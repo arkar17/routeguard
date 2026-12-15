@@ -22,14 +22,20 @@ Built for the Spotter AI Full Stack Developer assessment.
 |------|--------|
 | G0 Requirements and API feasibility | Done |
 | G0.1 TomTom live validation | Done. Truck routing returns 3 distinct routes with cumulative timing |
-| **G1 Foundation** | **Done.** Health endpoint, app shell, CI |
-| G2 Routing and checkpoints | Next |
-| G3 Weather, risk and recommendation | Planned |
+| G1 Foundation | Done. Health endpoint, app shell, CI |
+| **G2 Routing and checkpoints** | **Done.** Location search, truck routes, checkpoints with ETAs, route map |
+| G3 Weather, risk and recommendation | Next |
 | G4 Core UI | Planned |
 | G5 Corridor heatmap and slider | Planned |
 | G6 Hardening, deploy and walkthrough | Planned |
 
-The UI is currently a layout shell. The trip form, route list and forecast slider are visibly labelled placeholders, and no routes or weather are shown yet.
+What works today:
+- Search and select an origin and destination. Ambiguous names list every match; nothing is auto-selected.
+- Choose an origin-local departure. The time zone is resolved from the origin, shown, and can be overridden.
+- Plan up to three TomTom truck routes, and compare distance, drive time, arrival and truck compatibility.
+- See checkpoints every 10, 25 or 50 miles, each with its own ETA, on the map.
+
+Weather is shown as **"Weather analysis pending"**. There are no risk levels and no recommendation until G3.
 
 Design documents are in [`docs/`](docs/):
 - [requirements](docs/requirements.md)
@@ -112,8 +118,10 @@ CI (`.github/workflows/ci.yml`) runs the same steps. It needs no TomTom credenti
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/health` | Liveness: `{"status":"ok","service":"routeguard-api"}`. No external calls |
+| GET | `/api/geocode?q=` | TomTom location search: normalized candidates with time zones (60/min per IP) |
+| POST | `/api/trips/plan` | Truck routes with checkpoints, ETAs and attributed distances (10/min per IP) |
 
-The planned endpoints (`/api/geocode`, `/api/trips/plan`, `/api/weather/corridor`) are specified in [docs/architecture.md](docs/architecture.md#4-api-contracts).
+Contracts, limits and error codes are in [docs/architecture.md](docs/architecture.md#4-api-contracts). `/api/weather/corridor` is planned for G5.
 
 ## Key assumptions and limitations
 
@@ -124,7 +132,10 @@ The planned endpoints (`/api/geocode`, `/api/trips/plan`, `/api/weather/corridor
   - Overweight loads are flagged, never clamped.
 - **Wind** uses sustained 10 m wind speed. Rain and snow use preceding-hour totals. All times are handled in UTC internally.
 - **TomTom Evaluation key:** quotas, expiry and terms for public hosting or third-party basemaps are not yet confirmed (see `docs/api-feasibility.md` §C-T).
-- **ETAs** use TomTom's traffic-aware cumulative travel time. Driver hours-of-service breaks are not modelled.
+- **ETAs** interpolate TomTom's traffic-aware cumulative `progress` breakpoints. The destination ETA matches TomTom's arrival time exactly. Driver hours-of-service breaks are not modelled.
+- **Departure** is entered in the origin's local time. DST gap and overlap times are rejected, never shifted.
+- **Truck compatibility** reflects TomTom's restriction data for the reference vehicle. It is not a legal-compliance guarantee.
+- Origin time zones come from tzfpy (MIT); its boundary data is © timezone-boundary-builder contributors (ODbL).
 
 ## Attribution
 
