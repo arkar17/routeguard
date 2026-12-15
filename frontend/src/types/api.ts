@@ -1,3 +1,5 @@
+import type { FeatureCollection, Polygon } from 'geojson'
+
 /** Response of GET /api/health. Mirrors routing/api/views.py::HealthView. */
 export interface HealthResponse {
   status: 'ok'
@@ -221,4 +223,47 @@ export interface PlanResponse {
   recommended_route_id: string | null
   timings_ms: Record<string, number>
   disclaimer: string
+}
+
+// --- G5: corridor weather (POST /api/weather/corridor, GET /api/demo/corridor) ------------
+
+/** Risk index per cell and hour: 0 Low … 4 No Travel; null = Unknown (never Low). */
+export type CorridorRiskIndex = 0 | 1 | 2 | 3 | 4 | null
+
+export interface CorridorCell {
+  id: string
+  center: [number, number]
+  /** 49 values aligned with `forecast_hours`; null = unavailable, never zero. */
+  wind_mph: (number | null)[]
+  rain_in_per_hour: (number | null)[]
+  snow_in_per_hour: (number | null)[]
+  risk: CorridorRiskIndex[]
+}
+
+export interface CorridorResponse {
+  mode: 'live' | 'demo'
+  /** Hour 0: the current UTC hour when the corridor was requested. Not a model run time. */
+  forecast_reference_at: string
+  /** When the provider data was fetched; null for simulated data. */
+  retrieved_at: string | null
+  forecast_hours: number[]
+  frame_times: string[]
+  weather_status: 'complete' | 'partial' | 'unavailable'
+  sampling: {
+    cell_count: number
+    grid_resolution_km: number
+    corridor_half_width_km: number
+    method: string
+  }
+  request: { locations: number; variables: number; hours_requested: number; http_requests: number }
+  /** Cell polygons once; feature `id` is the index into `cells`. */
+  geometry: FeatureCollection<Polygon, { cell_id: string }>
+  cells: CorridorCell[]
+  warnings: string[]
+  attribution: string
+}
+
+export interface CorridorRequest {
+  routes: { coordinates: [number, number][] }[]
+  load_weight_lb: number
 }

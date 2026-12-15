@@ -6,8 +6,10 @@ import { ForecastTimeline } from './components/ForecastTimeline'
 import { RouteComparisonPanel } from './components/RouteComparisonPanel'
 import { TripPlannerPanel } from './components/TripPlannerPanel'
 import { useDemoScenario } from './hooks/useDemoScenario'
+import { useCorridorForecast } from './hooks/useCorridorForecast'
 import { usePlanTrip } from './hooks/usePlanTrip'
 import type { PlanRequest, PlanResponse } from './types/api'
+import type { CorridorLayer } from './utils/corridorStyle'
 
 // MapLibre is ~1 MB minified; loading it lazily keeps it out of the initial shell bundle.
 const MapWorkspace = lazy(() =>
@@ -32,12 +34,28 @@ export default function App() {
   const isLoading = mode === 'demo' ? demo.isFetching : planning.isPending
   const error = mode === 'demo' ? demo.error : planning.error
 
+  // Corridor forecast: loaded after the route analysis, keyed to this plan. It is a
+  // separate view and never feeds route risk, eligibility or the recommendation.
+  const corridorQuery = useCorridorForecast(plan, scenario)
+  const corridor =
+    plan && corridorQuery.data && corridorQuery.data.mode === plan.mode ? corridorQuery.data : undefined
+  const [hour, setHour] = useState(0)
+  const [layer, setLayer] = useState<CorridorLayer>('risk')
+  const [corridorVisible, setCorridorVisible] = useState(true)
+  const [opacity, setOpacity] = useState(0.55)
+
   // Selection follows the displayed plan: the recommended route first, otherwise Route A.
   // Selecting another route never changes the backend recommendation.
   const [selectionFor, setSelectionFor] = useState<PlanResponse | null>(null)
   if (plan !== selectionFor) {
     setSelectionFor(plan)
     setSelectedRouteId(defaultSelection(plan))
+  }
+  // A new corridor dataset starts again at hour 0 (its reference hour).
+  const [hourFor, setHourFor] = useState(corridor)
+  if (corridor !== hourFor) {
+    setHourFor(corridor)
+    setHour(0)
   }
 
   const submit = (request: PlanRequest) => {
@@ -90,8 +108,8 @@ export default function App() {
             disabled={mode === 'demo'}
           />
         </aside>
-        <main className="flex min-w-0 flex-col gap-3 xl:min-h-0">
-          <div className="h-[62vh] min-h-[340px] md:h-[70vh] xl:h-auto xl:min-h-0 xl:flex-1">
+        <main className="flex min-w-0 flex-col gap-3 xl:min-h-0 xl:overflow-y-auto">
+          <div className="h-[62vh] min-h-[340px] md:h-[70vh] xl:h-auto xl:min-h-[420px] xl:flex-1">
             <Suspense
               fallback={
                 <div className="grid h-full place-items-center rounded-lg border border-line bg-slate-200 text-sm text-muted">
@@ -105,21 +123,37 @@ export default function App() {
                 showCheckpoints={showCheckpoints}
                 onSelectRoute={setSelectedRouteId}
                 onToggleCheckpoints={setShowCheckpoints}
+                corridor={corridor}
+                corridorHour={hour}
+                corridorLayer={layer}
+                corridorVisible={corridorVisible}
+                corridorOpacity={opacity}
               />
             </Suspense>
           </div>
-          <div className="hidden xl:block">
-            <ForecastTimeline />
-          </div>
+          <ForecastTimeline
+            hasPlan={Boolean(plan?.routes.length)}
+            corridor={corridor}
+            isLoading={corridorQuery.isFetching}
+            error={plan ? corridorQuery.error : null}
+            onRetry={() => void corridorQuery.refetch()}
+            timeZone={plan?.departure_timezone ?? null}
+            departureAt={plan?.departure_at ?? null}
+            hour={hour}
+            onHourChange={setHour}
+            layer={layer}
+            onLayerChange={setLayer}
+            visible={corridorVisible}
+            onVisibleChange={setCorridorVisible}
+            opacity={opacity}
+            onOpacityChange={setOpacity}
+          />
         </main>
         <aside
           aria-label="Route results"
           className="min-w-0 md:col-span-2 xl:col-span-1 xl:overflow-y-auto"
         >
           {comparison}
-          <div className="mt-3 xl:hidden">
-            <ForecastTimeline />
-          </div>
         </aside>
       </div>
     </div>

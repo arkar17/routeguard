@@ -1,12 +1,42 @@
 import { expect, type Page, test as base } from '@playwright/test'
 
-import type { PlanResponse } from '../src/types/api'
+import type { CorridorResponse, PlanResponse } from '../src/types/api'
 
-/** Synthetic live-shaped response: the demo scenario relabelled for a mocked live journey. */
+// Fetched once per run (the demo endpoint is rate limited like production).
+const cache = new Map<string, Promise<unknown>>()
+function fetchOnce<T>(page: Page, path: string): Promise<T> {
+  if (!cache.has(path)) {
+    cache.set(
+      path,
+      page.request.get(`http://127.0.0.1:8000${path}`).then(async (res) => {
+        expect(res.status(), path).toBe(200)
+        return res.json()
+      }),
+    )
+  }
+  return cache.get(path) as Promise<T>
+}
+
+/** Synthetic live-shaped response: the demo scenario relabelled for a mocked live journey.
+ * Each call is a distinct trip (new trip_id), as a real re-analysis would be. */
 export async function syntheticLivePlan(page: Page, scenario = 'mixed-risk'): Promise<PlanResponse> {
-  const res = await page.request.get(`http://127.0.0.1:8000/api/demo/scenario?name=${scenario}`)
-  const body = (await res.json()) as PlanResponse
-  return { ...body, mode: 'live', demo: undefined, disclaimer: 'Test fixture (synthetic).' }
+  const body = structuredClone(await fetchOnce<PlanResponse>(page, `/api/demo/scenario?name=${scenario}`))
+  return { ...body, trip_id: crypto.randomUUID(), mode: 'live', demo: undefined, disclaimer: 'Test fixture (synthetic).' }
+}
+
+/** Synthetic live-shaped corridor: the demo corridor relabelled (test only). */
+export async function syntheticLiveCorridor(page: Page, attribution = 'Test fixture corridor (synthetic)'): Promise<CorridorResponse> {
+  const body = structuredClone(await fetchOnce<CorridorResponse>(page, '/api/demo/corridor?name=mixed-risk'))
+  return { ...body, mode: 'live', retrieved_at: body.forecast_reference_at, attribution }
+}
+
+/** Colour currently applied to each corridor cell (feature-state), via the dev-only map handle. */
+export async function corridorColors(page: Page): Promise<(string | null)[]> {
+  return page.evaluate(() => {
+    const map = window.__routeguardMap!
+    const n = map.querySourceFeatures('corridor').reduce((m, f) => Math.max(m, Number(f.id) + 1), 0)
+    return Array.from({ length: n }, (_, id) => (map.getFeatureState({ source: 'corridor', id }).color as string) ?? null)
+  })
 }
 
 export const test = base.extend<{ external: string[] }>({
@@ -22,6 +52,7 @@ export const test = base.extend<{ external: string[] }>({
     })
     await page.route('**/api/trips/plan', (r) => r.fulfill({ status: 599, body: 'unmocked live plan' }))
     await page.route('**/api/geocode**', (r) => r.fulfill({ status: 599, body: 'unmocked geocode' }))
+    await page.route('**/api/weather/corridor', (r) => r.fulfill({ status: 599, body: 'unmocked corridor' }))
     await provide(external)
     expect(external.filter((h) => /tomtom|open-meteo/.test(h))).toEqual([])
   },

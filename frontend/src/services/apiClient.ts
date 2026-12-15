@@ -1,5 +1,7 @@
 import type {
   ApiErrorBody,
+  CorridorRequest,
+  CorridorResponse,
   GeocodeResponse,
   HealthResponse,
   PlanRequest,
@@ -10,6 +12,8 @@ const API_BASE = '/api'
 const DEFAULT_TIMEOUT_MS = 10_000
 // The backend allows TomTom 20 s plus one retry before answering.
 const PLAN_TIMEOUT_MS = 50_000
+// Up to 6 Open-Meteo batches, 2 at a time, 12 s each plus one retry.
+const CORRIDOR_TIMEOUT_MS = 60_000
 
 /** A failed API call. `status` is 0 when the backend could not be reached. */
 export class ApiError extends Error {
@@ -96,6 +100,16 @@ export const api = {
     request<GeocodeResponse>(`/geocode?${new URLSearchParams({ q: query })}`, { signal }),
   demoScenario: (name: string, signal?: AbortSignal) =>
     request<PlanResponse>(`/demo/scenario?${new URLSearchParams({ name })}`, { signal }),
+  demoCorridor: (name: string, signal?: AbortSignal) =>
+    request<CorridorResponse>(`/demo/corridor?${new URLSearchParams({ name })}`, { signal }),
+  corridor: (body: CorridorRequest, signal?: AbortSignal) =>
+    request<CorridorResponse>('/weather/corridor', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      timeoutMs: CORRIDOR_TIMEOUT_MS,
+    }),
   planTrip: (body: PlanRequest) =>
     request<PlanResponse>('/trips/plan', {
       method: 'POST',

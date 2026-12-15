@@ -5,11 +5,12 @@ Grid: rows are latitude bands of ``cell_km``; within a row the longitude step is
 at any latitude. Cell IDs ``r{row}c{col}`` are global (anchored at 0°, 0°), hence
 stable for the same resolution regardless of which routes are sampled.
 
-Retention: a cell is kept when its centre lies within ``half_width_km`` of any route
-segment. Distances use a local equirectangular projection centred on the cell, which is
-accurate to well under 1 % at these scales (tens of km). With ``half_width_km >=
-cell_km``, every route point is at most ``cell_km * sqrt(2) / 2`` from a retained cell
-centre, so no part of any route is left uncovered.
+Retention: a cell is kept when its centre lies within ``half_width_km`` (1.5 cells: 37.5
+km at the base resolution) of any route segment. Distances use a local equirectangular
+projection centred on the cell, which is accurate to well under 1 % at these scales
+(tens of km). Because ``half_width_km >= cell_km``, every route point is at most
+``cell_km * sqrt(2) / 2`` from a retained cell centre, so no part of any route is left
+uncovered.
 
 Adaptive resolution: start at ``BASE_CELL_KM`` and grow the cell size by 25 % until the
 retained cell count fits ``TARGET_CELLS``; fail explicitly if even ``MAX_CELL_KM`` exceeds
@@ -27,6 +28,7 @@ KM_PER_DEG_LAT = 111.32
 BASE_CELL_KM = 25.0
 MAX_CELL_KM = 120.0
 GROWTH = 1.25
+HALF_WIDTH_CELLS = 1.5  # corridor half-width in cells (>= 1 guarantees full route coverage)
 TARGET_CELLS = 300
 MAX_CELLS = 600
 MAX_ROUTES = 3
@@ -149,12 +151,13 @@ def build_corridor(routes: Sequence[Sequence[LatLon]]) -> Corridor:
     _validate(routes)
     cell_km = BASE_CELL_KM
     while True:
-        cells = _sample(routes, cell_km, half_width_km=cell_km)
+        half_width_km = cell_km * HALF_WIDTH_CELLS
+        cells = _sample(routes, cell_km, half_width_km)
         if len(cells) <= TARGET_CELLS:
-            return Corridor(tuple(cells), cell_km, cell_km)
+            return Corridor(tuple(cells), cell_km, half_width_km)
         next_km = cell_km * GROWTH
         if next_km > MAX_CELL_KM:
             if len(cells) <= MAX_CELLS:
-                return Corridor(tuple(cells), cell_km, cell_km)
+                return Corridor(tuple(cells), cell_km, half_width_km)
             raise CorridorError("The corridor is too large to sample within the cell budget.")
         cell_km = next_km

@@ -16,8 +16,9 @@ import {
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useEffect, useRef, useState } from 'react'
 
-import type { Checkpoint, PlannedRoute, PlanResponse } from '../types/api'
-import { formatInZone } from '../utils/format'
+import type { Checkpoint, CorridorResponse, PlannedRoute, PlanResponse } from '../types/api'
+import { CORRIDOR_LAYERS, type CorridorLayer, cellColor, cellValue, formatLayerValue } from '../utils/corridorStyle'
+import { formatFrameTime, formatInZone } from '../utils/format'
 import { RISK_ORDER, RISK_STYLE, riskLabel } from '../utils/riskStyle'
 import { routeColor } from '../utils/routeStyle'
 
@@ -34,12 +35,20 @@ interface MapWorkspaceProps {
   showCheckpoints: boolean
   onSelectRoute: (routeId: string) => void
   onToggleCheckpoints: (show: boolean) => void
+  /** Corridor forecast for this plan only (the caller guarantees it belongs to `plan`). */
+  corridor?: CorridorResponse
+  corridorHour: number
+  corridorLayer: CorridorLayer
+  corridorVisible: boolean
+  corridorOpacity: number
 }
 
 declare global {
   interface Window {
     /** Development-only handle for browser verification scripts. */
     __routeguardMap?: MapLibreMap
+    /** Development-only: duration of the last corridor feature-state update (ms). */
+    __routeguardCorridorUpdateMs?: number
   }
 }
 
@@ -191,7 +200,58 @@ function endpointFeatures(plan: PlanResponse): FeatureCollection<Point> {
  * Hosts the one MapLibre instance for the app lifetime. Plans update GeoJSON sources
  * and paint properties in place; the map is never re-created when state changes.
  */
-export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectRoute, onToggleCheckpoints }: MapWorkspaceProps) {
+function corridorPopup(corridor: CorridorResponse, index: number, hour: number, timeZone: string): HTMLElement {
+  const cell = corridor.cells[index]!
+  const root = document.createElement('div')
+  root.className = 'space-y-1 text-xs text-ink'
+  const add = (tag: string, text: string, className = '') => {
+    const el = document.createElement(tag)
+    el.textContent = text
+    if (className) el.className = className
+    root.append(el)
+    return el
+  }
+  add('p', 'Corridor forecast cell', 'font-semibold text-sm')
+  add(
+    'p',
+    `+${hour} h · ${formatFrameTime(corridor.frame_times[hour] ?? corridor.forecast_reference_at, timeZone)}`,
+    'text-muted',
+  )
+  if (corridor.mode === 'demo') add('p', 'Simulated Data — Demonstration Only', 'font-semibold text-amber-800')
+  const dl = document.createElement('dl')
+  dl.className = 'grid grid-cols-[auto_1fr] gap-x-3'
+  for (const layer of CORRIDOR_LAYERS) {
+    const dt = document.createElement('dt')
+    dt.className = 'text-muted'
+    dt.textContent = layer.label
+    const dd = document.createElement('dd')
+    dd.className = 'font-medium'
+    dd.textContent = formatLayerValue(layer.id, cellValue(cell, layer.id, hour))
+    dl.append(dt, dd)
+  }
+  root.append(dl)
+  add(
+    'p',
+    'Weather in this ~' +
+      `${corridor.sampling.grid_resolution_km.toFixed(0)} km cell at the selected hour. ` +
+      'This is not checkpoint ETA risk and does not affect the recommendation.',
+    'text-[11px] text-muted',
+  )
+  return root
+}
+
+export function MapWorkspace({
+  plan,
+  selectedRouteId,
+  showCheckpoints,
+  onSelectRoute,
+  onToggleCheckpoints,
+  corridor,
+  corridorHour,
+  corridorLayer,
+  corridorVisible,
+  corridorOpacity,
+}: MapWorkspaceProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const planRef = useRef<PlanResponse | null>(plan)
@@ -199,12 +259,15 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
   // Last fitted extent; re-applied on container resize until the user moves the map.
   const fitRef = useRef<{ bounds: LngLatBounds; userMoved: boolean } | null>(null)
   const popupRef = useRef<Popup | null>(null)
+  const corridorRef = useRef({ corridor, hour: corridorHour })
+  const cellPopupRef = useRef<Popup | null>(null)
   const [ready, setReady] = useState(false)
   const [mapError, setMapError] = useState<string | null>(null)
 
   useEffect(() => {
     planRef.current = plan
     onSelectRef.current = onSelectRoute
+    corridorRef.current = { corridor, hour: corridorHour }
   })
 
   useEffect(() => {
@@ -238,6 +301,31 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
     }
 
     map.on('load', () => {
+      // Corridor weather goes first so every route, checkpoint and marker layer is above it.
+      // Cells are static polygons; colours come from feature-state, so changing the hour or
+      // layer never re-uploads geometry.
+      map.addSource('corridor', { type: 'geojson', data: EMPTY })
+      map.addLayer({
+        id: 'corridor-fill',
+        type: 'fill',
+        source: 'corridor',
+        paint: {
+          'fill-color': ['coalesce', ['feature-state', 'color'], 'rgba(0,0,0,0)'],
+          'fill-opacity': 0.55,
+          'fill-antialias': false,
+        },
+      })
+      map.addLayer({
+        id: 'corridor-unknown',
+        type: 'line',
+        source: 'corridor',
+        paint: {
+          'line-color': '#4b5763',
+          'line-width': 1,
+          'line-dasharray': [2, 2],
+          'line-opacity': ['case', ['boolean', ['feature-state', 'unknown'], false], 0.8, 0],
+        },
+      })
       map.addSource('routes', { type: 'geojson', data: EMPTY })
       map.addSource('checkpoints', { type: 'geojson', data: EMPTY })
       map.addSource('risk-segments', { type: 'geojson', data: EMPTY })
@@ -321,6 +409,20 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
           .setDOMContent(checkpointPopup(route, cp, current.departure_timezone, current.mode === 'demo'))
           .addTo(map)
       })
+      // Corridor cell details, unless the click was on a route or checkpoint.
+      map.on('click', 'corridor-fill', (e: MapLayerMouseEvent) => {
+        const { corridor: data, hour } = corridorRef.current
+        const id = e.features?.[0]?.id
+        if (!data || typeof id !== 'number' || !data.cells[id]) return
+        const above = map.queryRenderedFeatures(e.point, { layers: ['checkpoints-circle', 'routes-line', 'endpoints-circle'] })
+        if (above.length) return
+        popupRef.current?.remove()
+        popupRef.current = new Popup({ closeButton: true, maxWidth: '260px' })
+          .setLngLat(e.lngLat)
+          .setDOMContent(corridorPopup(data, id, hour, planRef.current?.departure_timezone ?? 'UTC'))
+          .addTo(map)
+        cellPopupRef.current = popupRef.current
+      })
       for (const layer of ['routes-line', 'checkpoints-circle']) {
         map.on('mouseenter', layer, () => (map.getCanvas().style.cursor = 'pointer'))
         map.on('mouseleave', layer, () => (map.getCanvas().style.cursor = ''))
@@ -352,6 +454,39 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
       fitRef.current = null
     }
   }, [ready, plan])
+
+  // New corridor dataset: replace the cell polygons once and clear old cell state.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || !map) return
+    map.removeFeatureState({ source: 'corridor' })
+    ;(map.getSource('corridor') as GeoJSONSource).setData(corridor ? corridor.geometry : EMPTY)
+  }, [ready, corridor])
+
+  // Hour or layer change: only feature-state colours change (no geometry, no request).
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || !map) return
+    // A cell popup describes one hour; close it rather than show stale values.
+    cellPopupRef.current?.remove()
+    cellPopupRef.current = null
+    if (!corridor) return
+    const started = performance.now()
+    corridor.cells.forEach((cell, id) => {
+      const value = cellValue(cell, corridorLayer, corridorHour)
+      map.setFeatureState({ source: 'corridor', id }, { color: cellColor(corridorLayer, value), unknown: value === null })
+    })
+    if (import.meta.env.DEV) window.__routeguardCorridorUpdateMs = performance.now() - started
+  }, [ready, corridor, corridorHour, corridorLayer])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || !map) return
+    const visibility = corridorVisible ? 'visible' : 'none'
+    map.setLayoutProperty('corridor-fill', 'visibility', visibility)
+    map.setLayoutProperty('corridor-unknown', 'visibility', visibility)
+    map.setPaintProperty('corridor-fill', 'fill-opacity', corridorOpacity)
+  }, [ready, corridorVisible, corridorOpacity])
 
   // Selection and visibility only touch paint/filter/layout properties.
   useEffect(() => {
@@ -442,8 +577,8 @@ export function MapWorkspace({ plan, selectedRouteId, showCheckpoints, onSelectR
           open
           className="absolute bottom-8 left-3 max-w-[calc(100%-1.5rem)] rounded-md bg-white/95 px-2.5 py-1.5 text-[11px] text-ink shadow-sm"
         >
-          <summary className="cursor-pointer font-semibold">Weather risk (selected route)</summary>
-          <ul className="mt-1 grid grid-cols-3 gap-x-3 gap-y-0.5" aria-label="Weather risk legend">
+          <summary className="cursor-pointer font-semibold">Checkpoint risk at ETA (selected route)</summary>
+          <ul className="mt-1 grid grid-cols-3 gap-x-3 gap-y-0.5" aria-label="Checkpoint risk legend">
             {RISK_ORDER.map((c) => (
               <li key={c} className="flex items-center gap-1.5">
                 <span className="size-2.5 rounded-full ring-1 ring-white" style={{ background: RISK_STYLE[c].color }} aria-hidden />

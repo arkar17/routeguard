@@ -204,7 +204,7 @@ function RouteCard({
           <div className="flex items-start justify-between gap-2">
             <span className="flex items-center gap-2 text-sm font-semibold text-navy-900">
               <span className="h-1.5 w-5 rounded-full" style={{ background: routeColor(index) }} aria-hidden />
-              {route.name}
+              <span className="whitespace-nowrap">{route.name}</span>
               {selected && <span className="chip bg-navy-900/5 font-normal text-navy-800">Viewing on map</span>}
             </span>
             <span className="flex flex-wrap justify-end gap-1">

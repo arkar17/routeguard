@@ -79,6 +79,9 @@ test('C+G: every risk level renders on the map, popups explain escalation and mi
   await expect(popup).toContainText('Cargo rule: Wind 48.0 mph with cargo over 30,000 lb: No Travel')
   await expect(popup).toContainText('Simulated weather — demonstration only')
   await expect(popup).toContainText('info only')
+  // Close it first: on the shorter map (timeline below) it can cover the next checkpoint.
+  await page.locator('.maplibregl-popup-close-button').click()
+  await expect(popup).toHaveCount(0)
 
   const unknown = await checkpointPoint(page, 'route-3', 'unknown')
   await page.mouse.move(unknown!.x, unknown!.y)

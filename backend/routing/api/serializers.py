@@ -388,7 +388,7 @@ def serialize_corridor(fc, *, mode: str, attribution: str) -> dict:
             "cell_count": len(cells),
             "grid_resolution_km": round(fc.corridor.cell_km, 2),
             "corridor_half_width_km": round(fc.corridor.half_width_km, 2),
-            "method": "Square-km grid cells whose centre lies within the half-width of any route",
+            "method": "Square grid cells (km) whose centre lies within the half-width of any route",
         },
         "request": {
             "locations": len(cells),

@@ -23,3 +23,16 @@ export function formatInZone(iso: string, timeZone: string): string {
     timeZoneName: 'short',
   }).format(new Date(iso))
 }
+
+/** "Wed, Dec 16, 2:00 AM CST" in an explicit IANA zone (never the browser's zone). */
+export function formatFrameTime(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(new Date(iso))
+}
