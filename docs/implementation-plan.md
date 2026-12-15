@@ -1,0 +1,65 @@
+# RouteGuard — Implementation Plan (16 h budget)
+
+## Environment baseline (G0 audit, 2026-12-15)
+
+| Tool | Version / status |
+|------|------------------|
+| Python | 3.14.6 (Homebrew). 3.13.18 and 3.12.16 available through uv |
+| uv | 0.13.6 |
+| Node | 24.18.0 |
+| npm | 11.16.0 |
+| pnpm | 12.29.0 |
+| git | 2.54.0 |
+| Project directory | Empty and **not a git repository** |
+| Credentials | HERE dropped (payment details required). TomTom Evaluation key obtained; `backend/.env` prepared in G0.1-A, value inserted manually by the user |
+
+Target: Python 3.13 via uv (Django 6.1.4 supports 3.12–3.14), npm, Vite + React + TS, `maplibre-gl@^6.22`.
+
+## Gates
+
+| Gate | Scope | Exit criteria | Hours |
+|------|-------|---------------|-------|
+| **G0** | Requirements, feasibility, docs | This document set. Approvals on D-3, D-5, D-16 | done |
+| **G0.1-A** Secure env prep | `.gitignore`, `backend/.env` (empty), `.env.example`, provider docs → TomTom | Secrets ignored, verified in an isolated repo | done |
+| **G0.1-B** TomTom live verification | 6 live requests. Truck routing v1 with 3 distinct routes, cumulative progress, geocoding ambiguity | D-2, D-3 and D-4 confirmed | done |
+| **G1** Foundation | `git init`. uv Django project, env settings, DRF, `/api/health`, tests. Vite React-TS with Tailwind, TanStack Query, MapLibre on OpenFreeMap, app shell, typed API client, dev proxy. ESLint and CI | Both apps run. The health check works through the proxy. Lint, typecheck, build and tests pass | done |
+| **G2** Routing | TomTom geocode and routing clients. Point concatenation, checkpoints, breakpoint ETA. `/api/geocode`. Plan endpoint without weather. Recorded fixtures | A live Chicago → Denver request returns 1–3 routes with checkpoints and plausible ETAs. Unit tests pass | 3.0 |
+| **G3** Weather and risk | Open-Meteo client (POST, chunking, cache). Hour matching. Risk engine, aggregation and recommender. Boundary test table | The plan endpoint returns full risk and a recommendation. Every boundary test passes. A recorded-fixture test covers a No Travel route | 3.0 |
+| **G4** Core UI | Trip form with ambiguity picker. Route and checkpoint layers. Route list and summary. Popups, selection, legend, attribution, error states | End-to-end flow works in the browser against live APIs | 3.5 |
+| **G5** Corridor heatmap | Corridor grid service and endpoint. Cell layer. 49-frame slider using feature-state. Variable toggle | Slider scrubs at ≥ 50 fps with no network activity. Labels distinguish ETA risk from hourly weather | 2.5 |
+| **G6** Hardening and docs | Edge cases (short routes, all routes ineligible, partial weather). README with setup, assumptions and limitations. Walkthrough script. Final review | Clean-clone setup works from the README | 1.5 |
+| Buffer | Unknowns (TomTom response quirks, MapLibre worker setup in Vite). 0.5 h reserved for G0.1-B | — | 1.0 |
+| **Total** | | | **16.0** |
+
+Schedule across the 4 days:
+
+| Day | Gates |
+|-----|-------|
+| Day 1 | G0–G1 (done) + G2 |
+| Day 2 | G3 + start G4 |
+| Day 3 | Finish G4 + G5 |
+| Day 4 | G6 + buffer |
+
+## Order of risk reduction
+
+1. TomTom live verification (G0.1-B) comes before G2. It is the only unverified dependency, and its response shapes (legs, instruction offsets, time zones) drive D-4.
+2. Domain logic is test-first in G3. It carries 40% of the grade and is cheap to test.
+3. Heatmap performance gets its own gate, G5, so it isn't squeezed by form polish.
+
+## Explicitly not doing
+
+- Auth, accounts, admin, payments, or a database.
+- Hours-of-service modelling, Docker for development, CI pipelines beyond local scripts, and binary frame encoding. Any of these can come later if there is time.
+- Mock providers at runtime.
+
+## Time log (measured agent wall-clock, 2026-12-15)
+
+| Gate | Clock | Approx. duration |
+|------|-------|------------------|
+| G0 | 11:33–11:42 | ~10 min |
+| G0.1-A | 12:14–12:16 | ~2 min |
+| G0.1-B + G1 | 12:20–12:35 | ~15 min |
+
+- Not measured: the user's own time on account sign-up, key handling and reviews. Count it separately.
+- Remaining budget: **about 15.5 h**, less the user's unmeasured time. G2–G6 plus buffer are planned at 14.5 h. Deployment, GitHub submission and the Loom recording fit in G6 and the buffer.
+
