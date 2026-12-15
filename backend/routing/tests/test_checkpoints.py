@@ -191,3 +191,30 @@ def test_eta_crossing_daylight_saving_end_is_exact_in_utc():
         breakpoints=None,
     )
     assert cps[-1].eta == datetime(2026, 11, 1, 9, 30, tzinfo=UTC)
+
+
+def test_exposure_segments_are_contiguous_and_follow_the_road_geometry():
+    from routing.domain.checkpoints import build_checkpoints as build
+    from routing.domain.geo import cumulative_distances_m, haversine_m
+    from routing.tests.synthetic import straight_points
+
+    pts = straight_points(200)
+    length = cumulative_distances_m(pts)[-1]
+    cps = build(
+        route_id="r",
+        points=pts,
+        length_m=length,
+        travel_time_s=1000.0,
+        departure_at_utc=datetime(2026, 12, 16, 14, tzinfo=UTC),
+        interval_miles=25,
+        breakpoints=None,
+    )
+    assert cps[0].segment.start == pts[0] and cps[-1].segment.end == pts[-1]
+    for a, b in zip(cps, cps[1:], strict=False):
+        assert a.segment.end_m == b.segment.start_m and a.segment.end == b.segment.start
+    for c in cps:
+        seg = c.segment
+        assert seg.end_m - seg.start_m == pytest.approx(c.attributed_distance_m)
+        line = [seg.start, *pts[seg.first_vertex : seg.end_vertex], seg.end]
+        walked = sum(haversine_m(p, q) for p, q in zip(line, line[1:], strict=False))
+        assert walked == pytest.approx(c.attributed_distance_m, rel=1e-6)

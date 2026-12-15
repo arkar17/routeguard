@@ -1,5 +1,7 @@
-"""Trip planning orchestration (G2: routing, checkpoints, ETAs; no weather yet)."""
+"""Trip planning orchestration: routing, checkpoints, ETAs (G2) and weather analysis (G3)."""
 
+import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -8,8 +10,12 @@ from routing.domain.checkpoints import build_checkpoints
 from routing.domain.models import Checkpoint, LatLon, NormalizedRoute, TimingSource
 from routing.domain.units import REFERENCE_VEHICLE
 from routing.services.normalize import InvalidProviderResponse, normalize_routes
+from routing.services.openmeteo import OpenMeteoClient
 from routing.services.timezones import timezone_for
 from routing.services.tomtom import ProviderError, TomTomClient
+from routing.services.weather_analysis import WeatherAnalysis, analyse_weather
+
+logger = logging.getLogger(__name__)
 
 REQUESTED_ROUTE_COUNT = 3
 
@@ -42,9 +48,14 @@ class TripPlan:
     overweight: bool
     routes: list[PlannedRoute]
     warnings: list[str] = field(default_factory=list)
+    weather: WeatherAnalysis | None = None
+    timings_ms: dict[str, float] = field(default_factory=dict)
 
 
-def plan_trip(req: PlanRequest, client: TomTomClient) -> TripPlan:
+def plan_trip(
+    req: PlanRequest, client: TomTomClient, weather_client: OpenMeteoClient | None = None
+) -> TripPlan:
+    started = time.perf_counter()
     vehicle_kg = REFERENCE_VEHICLE.combined_weight_kg(req.load_weight_lb)
     overweight = REFERENCE_VEHICLE.exceeds_gross_limit(req.load_weight_lb)
     warnings: list[str] = []
@@ -64,6 +75,7 @@ def plan_trip(req: PlanRequest, client: TomTomClient) -> TripPlan:
         axles=REFERENCE_VEHICLE.axles,
         max_alternatives=REQUESTED_ROUTE_COUNT - 1,
     )
+    routed = time.perf_counter()
     try:
         routes, route_warnings = normalize_routes(payload)
     except InvalidProviderResponse as exc:
@@ -94,7 +106,31 @@ def plan_trip(req: PlanRequest, client: TomTomClient) -> TripPlan:
         )
         planned.append(PlannedRoute(route=route, checkpoints=checkpoints))
 
+    checkpointed = time.perf_counter()
+
+    weather = None
+    if weather_client is not None:
+        # Weather failure never discards the valid routes: the analysis degrades to
+        # partial/unavailable and no route becomes eligible without complete weather.
+        weather = analyse_weather(
+            [(p.route, p.checkpoints) for p in planned],
+            req.load_weight_lb,
+            overweight,
+            weather_client,
+        )
+        warnings += weather.warnings
+    finished = time.perf_counter()
+    timings = {
+        "routing": (routed - started) * 1000,
+        "checkpoints": (checkpointed - routed) * 1000,
+        "weather_and_risk": (finished - checkpointed) * 1000,
+        "total": (finished - started) * 1000,
+    }
+    logger.info("trip planned: %s", {k: round(v) for k, v in timings.items()})
+
     return TripPlan(
+        timings_ms=timings,
+        weather=weather,
         trip_id=uuid.uuid4().hex,
         request=req,
         destination_timezone=timezone_for(req.destination.lat, req.destination.lon),

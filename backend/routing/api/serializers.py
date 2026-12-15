@@ -9,8 +9,15 @@ from routing.domain.checkpoints import SUPPORTED_INTERVALS_MILES
 from routing.domain.departure import DepartureTimeError, local_departure_to_utc
 from routing.domain.geo import haversine_m
 from routing.domain.models import LatLon
+from routing.domain.recommendation import CATEGORIES, INELIGIBILITY_TEXT
 from routing.domain.units import METERS_PER_MILE, REFERENCE_VEHICLE
 from routing.services.trip_planner import REQUESTED_ROUTE_COUNT, PlanRequest, TripPlan
+from routing.services.weather_analysis import (
+    PROVIDER_ATTRIBUTION,
+    PROVIDER_URL,
+    CheckpointWeather,
+    RouteWeather,
+)
 
 GEOCODE_MIN_CHARS = 2
 GEOCODE_MAX_CHARS = 120
@@ -114,11 +121,94 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _level(level) -> str | None:
+    return level.label if level is not None else None
+
+
+def _opt(value: float | None, digits: int) -> float | None:
+    # Display rounding only; classification already used the unrounded value.
+    return round(value, digits) if value is not None else None
+
+
+def _segment(seg) -> dict | None:
+    if seg is None:
+        return None
+    return {
+        "start_m": round(seg.start_m, 1),
+        "end_m": round(seg.end_m, 1),
+        "vertex_range": [seg.first_vertex, seg.end_vertex],
+        "start": [round(seg.start.lon, 6), round(seg.start.lat, 6)],
+        "end": [round(seg.end.lon, 6), round(seg.end.lat, 6)],
+    }
+
+
+def _checkpoint_weather(w: CheckpointWeather | None) -> dict:
+    if w is None:
+        return {"weather": None}
+    m, k = w.match, w.risk
+    return {
+        "weather": {
+            "wind_speed_mph": _opt(m.wind_mph, 2),
+            "wind_gust_mph": _opt(m.gust_mph, 2),
+            "rain_inches_per_hour": _opt(m.rain_in_per_hour, 4),
+            "snowfall_inches_per_hour": _opt(m.snow_in_per_hour, 4),
+            "complete": m.complete,
+            "missing": list(m.missing),
+            "match": {
+                "wind_method": m.wind_method,
+                "wind_times": [_iso(t) for t in m.wind_times],
+                "precipitation_interval": [_iso(t) for t in m.precip_interval]
+                if m.precip_interval
+                else None,
+            },
+        },
+        "risk": {
+            "wind_base": _level(k.wind_base),
+            "wind": _level(k.wind),
+            "rain": _level(k.rain),
+            "snow": _level(k.snow),
+            "combined": _level(k.combined) or "unknown",
+            "worst_known": _level(k.worst_known),
+            "dominant_hazards": list(k.dominant_hazards),
+            "cargo_escalated": k.cargo_escalated,
+            "escalation_reason": k.escalation_reason,
+        },
+    }
+
+
+def _route_risk(rw: RouteWeather | None, reasons, rank: int | None) -> dict:
+    if rw is None:
+        return {"risk_summary": None, "eligibility": None}
+    e = rw.exposure
+    return {
+        "risk_summary": {
+            "distance_m": {c: e.distance_m[c] for c in CATEGORIES},
+            "distance_miles": {c: round(e.distance_m[c] / METERS_PER_MILE, 2) for c in CATEGORIES},
+            "incomplete_weather_m": e.incomplete_m,
+            "weather_coverage": e.coverage,
+            "worst_known_risk": _level(e.worst_known),
+            "average_risk": e.average_risk,
+            "checkpoint_counts": e.checkpoint_counts,
+            "high_or_worse_hazard_checkpoints": e.hazard_checkpoints,
+        },
+        "eligibility": {
+            "eligible": not reasons,
+            "reasons": [{"code": r.value, "message": INELIGIBILITY_TEXT[r]} for r in reasons],
+            "rank": rank,
+        },
+    }
+
+
 def serialize_plan(plan: TripPlan) -> dict:
     req = plan.request
+    wx = plan.weather
+    rec = wx.recommendation if wx else None
     routes = []
     for planned in plan.routes:
         r, cps = planned.route, planned.checkpoints
+        rw = wx.routes.get(r.route_id) if wx else None
+        reasons = rec.ineligible.get(r.route_id, []) if rec else []
+        rank = rec.ranking.index(r.route_id) + 1 if rec and r.route_id in rec.ranking else None
         routes.append(
             {
                 "route_id": r.route_id,
@@ -152,6 +242,8 @@ def serialize_plan(plan: TripPlan) -> dict:
                     "within_reference_weight": not plan.overweight,
                     "provider_timing": r.timing_source.value == "provider_progress",
                 },
+                **_route_risk(rw, reasons, rank),
+                "is_recommended": bool(rec and rec.route_id == r.route_id),
                 "checkpoint_count": len(cps),
                 "checkpoints": [
                     {
@@ -166,8 +258,10 @@ def serialize_plan(plan: TripPlan) -> dict:
                         "is_origin": c.is_origin,
                         "is_destination": c.is_destination,
                         "attributed_distance_m": round(c.attributed_distance_m, 1),
+                        "segment": _segment(c.segment),
+                        **_checkpoint_weather(rw.checkpoints[i] if rw else None),
                     }
-                    for c in cps
+                    for i, c in enumerate(cps)
                 ],
             }
         )
@@ -201,9 +295,39 @@ def serialize_plan(plan: TripPlan) -> dict:
         "requested_route_count": REQUESTED_ROUTE_COUNT,
         "routes": routes,
         "warnings": plan.warnings,
-        "weather_status": "not_implemented",
+        "weather_status": wx.status if wx else "not_requested",
+        "weather": {
+            "provider": PROVIDER_ATTRIBUTION,
+            "provider_url": PROVIDER_URL,
+            "retrieved_at": _iso(wx.retrieved_at) if wx.retrieved_at else None,
+            "forecast_window": [_iso(t) for t in wx.window] if wx.window else None,
+            "unique_locations": wx.unique_locations,
+            "checkpoints_analysed": wx.checkpoint_count,
+            "http_requests": wx.http_requests,
+            "units": {"wind": "mph", "rain": "in/h", "snowfall": "in/h"},
+        }
+        if wx
+        else None,
+        "recommendation": {
+            "status": rec.status,
+            "route_id": rec.route_id,
+            "ranking": rec.ranking,
+            "explanation": rec.explanation,
+            "criteria": [
+                "fewest Severe-risk miles",
+                "fewest High-risk miles",
+                "lowest distance-weighted average risk",
+                "shortest travel time",
+            ],
+        }
+        if rec
+        else None,
+        "recommended_route_id": rec.route_id if rec else None,
+        "timings_ms": {k: round(v, 1) for k, v in plan.timings_ms.items()},
         "disclaimer": (
             "Truck routing uses TomTom restriction data for the reference vehicle. "
-            "It is not a guarantee of legal compliance."
+            "It is not a guarantee of legal compliance. Weather risk is based on forecasts at "
+            "sampled checkpoints, can miss localised hazards and does not guarantee safe driving "
+            "conditions. Driver rest breaks are not modelled."
         ),
     }

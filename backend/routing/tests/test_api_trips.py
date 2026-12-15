@@ -1,6 +1,6 @@
 """HTTP contract for /api/geocode and /api/trips/plan with a mocked TomTom transport."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -9,9 +9,11 @@ from django.test import Client
 
 from routing.api import views
 from routing.domain.units import METERS_PER_MILE
+from routing.services.openmeteo import OpenMeteoClient
 from routing.services.tomtom import TomTomClient
 from routing.tests.synthetic import (
     geocode_payload,
+    openmeteo_handler,
     route_payload,
     routes_response,
     straight_points,
@@ -23,8 +25,33 @@ KEY = "unit-test-key-0123456789"
 
 @pytest.fixture
 def upstream(monkeypatch):
-    """Install a mock TomTom; returns the list of upstream requests made."""
-    state = {"handler": lambda r: httpx.Response(200, json=three_distinct_routes()), "calls": []}
+    """Install a mock TomTom and synthetic calm weather; returns the shared state."""
+    state = {
+        "handler": lambda r: httpx.Response(200, json=three_distinct_routes()),
+        "calls": [],
+        "weather": lambda lat, lon, t: (16.0, 0.0, 0.0, 0.0),
+        "weather_http": None,  # optional raw handler override
+        "weather_calls": [],
+    }
+
+    def weather_handler(request):
+        if state["weather_http"]:
+            state["weather_calls"].append(request)
+            return state["weather_http"](request)
+        return openmeteo_handler(lambda *a: state["weather"](*a), calls=state["weather_calls"])(
+            request
+        )
+
+    # Synthetic routes depart 2026-12-16T14:00Z; pin "now" so the forecast horizon is stable.
+    monkeypatch.setattr(
+        views,
+        "get_weather_client",
+        lambda: OpenMeteoClient(
+            transport=httpx.MockTransport(weather_handler),
+            sleep=lambda s: None,
+            now=lambda: datetime(2026, 12, 15, 12, tzinfo=UTC),
+        ),
+    )
 
     def handler(request):
         state["calls"].append(request)
@@ -119,7 +146,7 @@ def test_valid_plan_returns_normalized_routes(upstream):
     response = post_plan(plan_body())
     assert response.status_code == 200
     body = response.json()
-    assert body["route_count"] == 3 and body["weather_status"] == "not_implemented"
+    assert body["route_count"] == 3 and body["weather_status"] == "complete"
     assert body["departure_timezone"] == "America/Chicago"
     assert body["departure_at"].endswith("T14:00:00Z")  # 08:00 CST
     assert body["load_weight_lb"] == 20000
@@ -220,3 +247,108 @@ def test_checkpoint_spacing_in_response_uses_exact_mile_conversion(upstream):
     cps = body["routes"][2]["checkpoints"]
     assert cps[1]["distance_m"] == pytest.approx(10 * METERS_PER_MILE, abs=0.1)
     assert cps[1]["distance_miles"] == 10.0
+
+
+# --- G3: weather analysis and recommendation -----------------------------------------------
+
+
+def test_full_analysis_returns_risk_and_recommendation(upstream):
+    body = post_plan(plan_body()).json()
+    assert body["weather_status"] == "complete"
+    coords = {(c["latitude"], c["longitude"]) for r in body["routes"] for c in r["checkpoints"]}
+    assert body["weather"]["unique_locations"] == len(coords)
+    assert body["weather"]["http_requests"] == len(upstream["weather_calls"]) == 1
+    assert "Open-Meteo" in body["weather"]["provider"]
+    rec = body["recommendation"]
+    assert rec["status"] == "recommended" and body["recommended_route_id"] == rec["route_id"]
+    assert len(rec["ranking"]) == 3
+    for route in body["routes"]:
+        summary = route["risk_summary"]
+        assert sum(summary["distance_m"].values()) == pytest.approx(route["distance_m"], abs=1)
+        assert summary["distance_m"]["low"] == pytest.approx(route["distance_m"], abs=1)
+        assert summary["average_risk"] == 0 and summary["weather_coverage"] == 1
+        assert route["eligibility"]["eligible"] and route["eligibility"]["rank"] >= 1
+        cp = route["checkpoints"][1]
+        assert cp["weather"]["wind_speed_mph"] == pytest.approx(16 / 1.609344, abs=0.01)
+        assert cp["risk"]["combined"] == "low" and cp["weather"]["complete"]
+    # Calm everywhere: exposure ties, so the shortest travel time decides.
+    fastest = min(body["routes"], key=lambda r: r["duration_s"])
+    assert rec["route_id"] == fastest["route_id"] and "shorter travel time" in rec["explanation"]
+
+
+def test_riskier_fastest_route_is_not_recommended(upstream):
+    body = post_plan(plan_body()).json()
+    fastest = min(body["routes"], key=lambda r: r["duration_s"])
+    fast_lon = fastest["checkpoints"][2]["longitude"]
+    lat = fastest["checkpoints"][2]["latitude"]
+    # Severe wind (50 mph = 80.47 km/h) only at one checkpoint of the fastest route.
+    upstream["weather"] = lambda la, lo, t: (
+        (80.47, 0, 0, 0) if abs(la - lat) < 1e-5 and abs(lo - fast_lon) < 1e-5 else (16.0, 0, 0, 0)
+    )
+    body = post_plan(plan_body()).json()
+    rec = body["recommendation"]
+    assert rec["route_id"] != fastest["route_id"]
+    assert f"{fastest['name']} is faster but has more Severe-risk miles" in rec["explanation"]
+    route = next(r for r in body["routes"] if r["route_id"] == fastest["route_id"])
+    assert route["risk_summary"]["distance_m"]["severe"] > 0 and route["eligibility"]["eligible"]
+
+
+def test_cargo_escalation_to_no_travel_blocks_recommendation(upstream):
+    upstream["weather"] = lambda la, lo, t: (80.47, 0, 0, 0)  # 50 mph everywhere
+    body = post_plan(plan_body(load_weight_lb=30001)).json()
+    assert body["recommended_route_id"] is None
+    assert body["recommendation"]["status"] == "none_eligible"
+    cp = body["routes"][0]["checkpoints"][0]
+    assert cp["risk"]["wind_base"] == "severe" and cp["risk"]["wind"] == "no_travel"
+    assert cp["risk"]["cargo_escalated"] and "30,000" in cp["risk"]["escalation_reason"]
+    for route in body["routes"]:
+        assert not route["eligibility"]["eligible"]
+        assert "NO_TRAVEL_WEATHER" in [r["code"] for r in route["eligibility"]["reasons"]]
+    # Exactly 30,000 lb is not escalated: Severe but eligible.
+    body = post_plan(plan_body(load_weight_lb=30000)).json()
+    assert body["recommendation"]["status"] == "recommended"
+
+
+def test_weather_failure_keeps_routes_without_recommendation(upstream):
+    upstream["weather_http"] = lambda r: httpx.Response(503)
+    response = post_plan(plan_body())
+    body = response.json()
+    assert response.status_code == 200 and body["route_count"] == 3
+    assert body["weather_status"] == "unavailable" and body["recommended_route_id"] is None
+    assert len(upstream["weather_calls"]) == 2  # one retry, bounded
+    route = body["routes"][0]
+    assert route["geometry"]["coordinates"] and route["risk_summary"]["average_risk"] is None
+    assert route["risk_summary"]["distance_m"]["low"] == 0
+    assert route["checkpoints"][-1]["risk"]["combined"] == "unknown"
+    assert any("Unknown, not Low" in w for w in body["warnings"])
+    assert "INCOMPLETE_WEATHER" in [r["code"] for r in route["eligibility"]["reasons"]]
+
+
+def test_partial_forecast_coverage_is_unknown_not_low(upstream):
+    # Values missing after 14:00Z: later checkpoints become Unknown.
+    cutoff = datetime(2026, 12, 16, 14, tzinfo=UTC).timestamp()  # routes take < 1 h
+    upstream["weather"] = lambda la, lo, t: (
+        (16.0, 0, 0, 0) if t <= cutoff else (None, None, None, None)
+    )
+    body = post_plan(plan_body()).json()
+    assert body["weather_status"] == "partial" and body["recommended_route_id"] is None
+    summary = body["routes"][0]["risk_summary"]
+    assert summary["distance_m"]["unknown"] > 0 and summary["distance_m"]["low"] > 0
+    assert 0 < summary["weather_coverage"] < 1 and summary["average_risk"] is None
+
+
+def test_overweight_route_is_never_recommended(upstream):
+    body = post_plan(plan_body(load_weight_lb=50000)).json()
+    assert body["recommended_route_id"] is None
+    codes = [r["code"] for r in body["routes"][0]["eligibility"]["reasons"]]
+    assert codes == ["REFERENCE_VEHICLE_OVERWEIGHT"]
+
+
+def test_invalid_input_makes_no_weather_request(upstream):
+    post_plan(plan_body(load_weight_lb=-1))
+    assert upstream["weather_calls"] == [] and upstream["calls"] == []
+
+
+def test_weather_requests_carry_no_tomtom_key(upstream):
+    post_plan(plan_body())
+    assert all(KEY not in str(r.url) for r in upstream["weather_calls"])

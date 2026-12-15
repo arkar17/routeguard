@@ -105,3 +105,65 @@ def geocode_payload(*items: tuple[str, float, float, str]) -> dict:
             for i, (label, lat, lon, entity) in enumerate(items)
         ],
     }
+
+
+# --- Synthetic Open-Meteo-shaped responses (generated; no provider data copied) -----------
+
+
+def openmeteo_handler(weather=None, *, calls=None, units=None):
+    """MockTransport handler answering any multi-location forecast request.
+
+    ``weather(lat, lon, t_unix)`` returns (wind_kmh, rain_mm, showers_mm, snow_cm); any
+    element may be None. Objects are returned in request order with ``location_id`` on all
+    but the first, as the live API does.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    import httpx
+
+    weather = weather or (lambda lat, lon, t: (10.0, 0.0, 0.0, 0.0))
+    unit_meta = {
+        "time": "unixtime",
+        "wind_speed_10m": "km/h",
+        "wind_gusts_10m": "km/h",
+        "rain": "mm",
+        "showers": "mm",
+        "snowfall": "cm",
+        **(units or {}),
+    }
+
+    def handler(request):
+        if calls is not None:
+            calls.append(request)
+        q = request.url.params
+        lats = [float(x) for x in q["latitude"].split(",")]
+        lons = [float(x) for x in q["longitude"].split(",")]
+        start = datetime.fromisoformat(q["start_hour"]).replace(tzinfo=UTC)
+        end = datetime.fromisoformat(q["end_hour"]).replace(tzinfo=UTC)
+        times = []
+        t = start
+        while t <= end:
+            times.append(int(t.timestamp()))
+            t += timedelta(hours=1)
+        out = []
+        for i, (lat, lon) in enumerate(zip(lats, lons, strict=True)):
+            rows = [weather(lat, lon, t) for t in times]
+            obj = {
+                "latitude": round(lat, 2),
+                "longitude": round(lon, 2),
+                "hourly_units": unit_meta,
+                "hourly": {
+                    "time": times,
+                    "wind_speed_10m": [r[0] for r in rows],
+                    "wind_gusts_10m": [None if r[0] is None else r[0] * 1.5 for r in rows],
+                    "rain": [r[1] for r in rows],
+                    "showers": [r[2] for r in rows],
+                    "snowfall": [r[3] for r in rows],
+                },
+            }
+            if i:
+                obj["location_id"] = i
+            out.append(obj)
+        return httpx.Response(200, json=out[0] if len(out) == 1 else out)
+
+    return handler

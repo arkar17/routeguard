@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from routing.domain.geo import cumulative_distances_m
-from routing.domain.models import Checkpoint, LatLon, TimingBreakpoint
+from routing.domain.models import Checkpoint, ExposureSegment, LatLon, TimingBreakpoint
 from routing.domain.units import METERS_PER_MILE
 
 SUPPORTED_INTERVALS_MILES = (10, 25, 50)
@@ -208,6 +208,8 @@ def build_checkpoints(
 
     checkpoints = []
     last = len(targets) - 1
+    bounds = [targets[0]] + [(a + b) / 2 for a, b in zip(targets, targets[1:], strict=False)]
+    bounds.append(targets[-1])
     for seq, (target, share) in enumerate(zip(targets, attributed, strict=True)):
         if breakpoints:
             elapsed = interpolate_travel_time_s(breakpoints, target)
@@ -229,6 +231,14 @@ def build_checkpoints(
                 is_origin=seq == 0,
                 is_destination=seq == last,
                 attributed_distance_m=share,
+                segment=ExposureSegment(
+                    start_m=bounds[seq],
+                    end_m=bounds[seq + 1],
+                    first_vertex=bisect.bisect_right(road, bounds[seq]),
+                    end_vertex=bisect.bisect_left(road, bounds[seq + 1]),
+                    start=_locate(points, road, bounds[seq]),
+                    end=_locate(points, road, bounds[seq + 1]),
+                ),
             )
         )
     return checkpoints

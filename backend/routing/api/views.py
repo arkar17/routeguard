@@ -11,9 +11,15 @@ from routing.api.serializers import (
     serialize_plan,
 )
 from routing.services.normalize import InvalidProviderResponse, normalize_geocode
+from routing.services.openmeteo import OpenMeteoClient
 from routing.services.timezones import timezone_for
 from routing.services.tomtom import ProviderError, TomTomClient
 from routing.services.trip_planner import plan_trip
+
+
+def get_weather_client() -> OpenMeteoClient:
+    """Factory (patched in tests). Open-Meteo needs no API key."""
+    return OpenMeteoClient()
 
 
 def get_tomtom_client() -> TomTomClient:
@@ -73,5 +79,5 @@ class TripPlanView(APIView):
     def post(self, request):
         serializer = PlanRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)  # nothing upstream happens before this
-        plan = plan_trip(serializer.to_plan_request(), get_tomtom_client())
+        plan = plan_trip(serializer.to_plan_request(), get_tomtom_client(), get_weather_client())
         return Response(serialize_plan(plan))

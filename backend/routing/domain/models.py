@@ -59,6 +59,22 @@ class NormalizedRoute:
 
 
 @dataclass(frozen=True)
+class ExposureSegment:
+    """The road stretch a checkpoint's attributed distance covers (midpoint to midpoint).
+
+    The polyline is ``[start] + geometry[first_vertex:end_vertex] + [end]``: interior
+    route vertices plus exactly interpolated boundary points, so it follows the road.
+    """
+
+    start_m: float
+    end_m: float
+    first_vertex: int
+    end_vertex: int  # exclusive
+    start: LatLon
+    end: LatLon
+
+
+@dataclass(frozen=True)
 class Checkpoint:
     checkpoint_id: str
     route_id: str
@@ -71,3 +87,4 @@ class Checkpoint:
     is_origin: bool
     is_destination: bool
     attributed_distance_m: float
+    segment: ExposureSegment | None = None
