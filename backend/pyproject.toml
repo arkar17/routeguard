@@ -1,0 +1,32 @@
+[project]
+name = "routeguard-backend"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "django>=6.1.4",
+    "djangorestframework>=3.18.3",
+    "gunicorn>=27.0.1",
+    "python-dotenv>=1.2.4",
+    "whitenoise>=6.12.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-django>=4.14.0",
+    "ruff>=0.17.7",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings_test"
+testpaths = ["routing/tests"]
+addopts = "-q"
+filterwarnings = ["ignore:No directory at:UserWarning"]  # STATIC_ROOT exists only after collectstatic
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["manage.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "DJ"]
