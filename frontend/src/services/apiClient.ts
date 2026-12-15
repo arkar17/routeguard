@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  CapabilitiesResponse,
   CorridorRequest,
   CorridorResponse,
   GeocodeResponse,
@@ -96,6 +97,7 @@ async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
 
 export const api = {
   health: (signal?: AbortSignal) => request<HealthResponse>('/health', { signal }),
+  capabilities: (signal?: AbortSignal) => request<CapabilitiesResponse>('/capabilities', { signal }),
   geocode: (query: string, signal?: AbortSignal) =>
     request<GeocodeResponse>(`/geocode?${new URLSearchParams({ q: query })}`, { signal }),
   demoScenario: (name: string, signal?: AbortSignal) =>

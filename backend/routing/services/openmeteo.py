@@ -28,6 +28,7 @@ from routing.domain.weather import (
     convert,
 )
 from routing.services.budget import openmeteo_budget, upstream_slots
+from routing.services.live import LIVE_DISABLED_CODE, live_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +109,10 @@ class OpenMeteoClient:
             result.errors.append("outside_forecast_horizon")
             return result
         result.window_start, result.window_end = window
+        if not live_enabled():
+            result.failed_locations = len(locations)
+            result.errors.append(LIVE_DISABLED_CODE)
+            return result
         # Reserve every location before the first call: refuse rather than half-fetch.
         if not openmeteo_budget().try_reserve(len(locations)):
             logger.warning("open-meteo budget exhausted (%d locations refused)", len(locations))

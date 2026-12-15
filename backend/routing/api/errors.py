@@ -17,6 +17,7 @@ PROVIDER_STATUS = {
     "provider_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
     "provider_rate_limited": status.HTTP_503_SERVICE_UNAVAILABLE,
     "provider_budget_exhausted": status.HTTP_503_SERVICE_UNAVAILABLE,
+    "live_disabled": status.HTTP_503_SERVICE_UNAVAILABLE,
     "provider_auth_failed": status.HTTP_502_BAD_GATEWAY,
     "provider_rejected_request": status.HTTP_502_BAD_GATEWAY,
     "provider_invalid_response": status.HTTP_502_BAD_GATEWAY,

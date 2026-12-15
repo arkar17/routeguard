@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 
 from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -18,6 +19,7 @@ from routing.api.serializers import (
 )
 from routing.domain.corridor import CorridorError
 from routing.services.corridor_weather import corridor_forecast
+from routing.services.live import LIVE_DISABLED_CODE, LIVE_DISABLED_MESSAGE, live_enabled
 from routing.services.normalize import InvalidProviderResponse, normalize_geocode
 from routing.services.openmeteo import OpenMeteoClient
 from routing.services.timezones import timezone_for
@@ -36,6 +38,22 @@ def get_tomtom_client() -> TomTomClient:
     return TomTomClient()
 
 
+class LiveProvidersEnabled(BasePermission):
+    """Refuses live endpoints when live providers are switched off (before throttling)."""
+
+    def has_permission(self, request, view):
+        if not live_enabled():
+            raise ProviderError(LIVE_DISABLED_CODE, LIVE_DISABLED_MESSAGE)
+        return True
+
+
+class CapabilitiesView(APIView):
+    """What this deployment offers. Makes no external calls."""
+
+    def get(self, request):
+        return Response({"live_planning": live_enabled()})
+
+
 class HealthView(APIView):
     """Liveness probe. Makes no external calls and reveals no configuration."""
 
@@ -44,6 +62,7 @@ class HealthView(APIView):
 
 
 class GeocodeView(APIView):
+    permission_classes = [LiveProvidersEnabled]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "geocode"
 
@@ -82,6 +101,7 @@ class GeocodeView(APIView):
 
 
 class TripPlanView(APIView):
+    permission_classes = [LiveProvidersEnabled]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "plan"
 
@@ -177,6 +197,7 @@ def _corridor_response(routes, cargo, client, now, *, mode, attribution):
 
 
 class CorridorWeatherView(APIView):
+    permission_classes = [LiveProvidersEnabled]
     """Hourly corridor forecast (hours 0-48) for the heatmap. Bounded: <= 3 routes, <= 5,000
     points each, <= 600 KB body, <= 600 cells; validated before any upstream call."""
 

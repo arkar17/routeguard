@@ -14,6 +14,9 @@ interface TripPlannerPanelProps {
   isPlanning: boolean
   /** Demo mode: the form is kept but cannot submit live requests. */
   disabled?: boolean
+  /** The server has live providers switched off (hosted demo); the form cannot be used. */
+  liveUnavailable?: boolean
+  onOpenDemo?: () => void
 }
 
 function zoneAbbreviation(zone: string, date: string, time: string): string | null {
@@ -30,7 +33,13 @@ function zoneAbbreviation(zone: string, date: string, time: string): string | nu
 
 type Errors = Partial<Record<'origin' | 'destination' | 'departure' | 'timezone' | 'load', string>>
 
-export function TripPlannerPanel({ onSubmit, isPlanning, disabled = false }: TripPlannerPanelProps) {
+export function TripPlannerPanel({
+  onSubmit,
+  isPlanning,
+  disabled = false,
+  liveUnavailable = false,
+  onOpenDemo,
+}: TripPlannerPanelProps) {
   const [origin, setOrigin] = useState<GeocodeResult | null>(null)
   const [destination, setDestination] = useState<GeocodeResult | null>(null)
   const [date, setDate] = useState(() => tomorrowInZone('America/Chicago'))
@@ -101,9 +110,32 @@ export function TripPlannerPanel({ onSubmit, isPlanning, disabled = false }: Tri
           analyse a real trip; your entries are kept.
         </p>
       )}
+      {liveUnavailable && !disabled && (
+        <div
+          role="status"
+          data-testid="live-unavailable"
+          className="mb-3 space-y-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+        >
+          <p className="font-semibold">Live planning is turned off on this hosted demo.</p>
+          <p>
+            Permission to use the routing and weather providers publicly is not yet confirmed, so
+            this server makes no TomTom or Open-Meteo requests. The Demo scenario runs the same risk
+            engine on clearly labelled simulated data.
+          </p>
+          {onOpenDemo && (
+            <button
+              type="button"
+              onClick={onOpenDemo}
+              className="min-h-9 rounded-md bg-amber-500 px-3 text-xs font-semibold text-slate-900 hover:bg-amber-400"
+            >
+              Open Demo scenario
+            </button>
+          )}
+        </div>
+      )}
       {/* Hidden (not unmounted) in demo mode so entered trip details are kept. */}
       <form className={`space-y-4 ${disabled ? 'hidden' : ''}`} noValidate onSubmit={handleSubmit} aria-describedby="planner-note">
-        <fieldset disabled={disabled} className="space-y-4 disabled:opacity-60">
+        <fieldset disabled={disabled || liveUnavailable} className="space-y-4 disabled:opacity-60">
           <LocationSearch
             label="Origin"
             placeholder="City or address, e.g. Chicago, IL"
@@ -247,7 +279,7 @@ export function TripPlannerPanel({ onSubmit, isPlanning, disabled = false }: Tri
 
         <button
           type="submit"
-          disabled={isPlanning || disabled}
+          disabled={isPlanning || disabled || liveUnavailable}
           aria-busy={isPlanning}
           className="flex min-h-10 w-full items-center justify-center gap-2 rounded-md bg-teal-600 text-sm font-semibold text-white shadow-xs hover:bg-teal-700 disabled:cursor-not-allowed disabled:bg-slate-400"
         >

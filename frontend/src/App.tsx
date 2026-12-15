@@ -5,6 +5,7 @@ import { DemoBanner } from './components/DemoBanner'
 import { ForecastTimeline } from './components/ForecastTimeline'
 import { RouteComparisonPanel } from './components/RouteComparisonPanel'
 import { TripPlannerPanel } from './components/TripPlannerPanel'
+import { useCapabilities } from './hooks/useCapabilities'
 import { useDemoScenario } from './hooks/useDemoScenario'
 import { useCorridorForecast } from './hooks/useCorridorForecast'
 import { usePlanTrip } from './hooks/usePlanTrip'
@@ -24,6 +25,8 @@ export default function App() {
   const [mode, setMode] = useState<AppMode>('live')
   const [scenario, setScenario] = useState('mixed-risk')
   const planning = usePlanTrip()
+  // The server enforces this too; the UI only explains it.
+  const liveUnavailable = useCapabilities().data?.live_planning === false
   const demo = useDemoScenario(scenario, mode === 'demo')
   const [lastRequest, setLastRequest] = useState<PlanRequest | null>(null)
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null)
@@ -106,6 +109,8 @@ export default function App() {
             onSubmit={submit}
             isPlanning={planning.isPending}
             disabled={mode === 'demo'}
+            liveUnavailable={liveUnavailable}
+            onOpenDemo={() => setMode('demo')}
           />
         </aside>
         <main className="flex min-w-0 flex-col gap-3 xl:min-h-0 xl:overflow-y-auto">

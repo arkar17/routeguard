@@ -16,6 +16,7 @@ import httpx
 from django.conf import settings
 
 from routing.services.budget import tomtom_budget, upstream_slots
+from routing.services.live import LIVE_DISABLED_CODE, LIVE_DISABLED_MESSAGE, live_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,8 @@ class TomTomClient:
     def _get_json(
         self, path: str, params: list[tuple[str, str]], timeout: httpx.Timeout, op: str
     ) -> dict[str, Any]:
+        if not live_enabled():
+            raise ProviderError(LIVE_DISABLED_CODE, LIVE_DISABLED_MESSAGE)
         query = [*params, ("key", self._api_key)]
         last_error: ProviderError | None = None
         for attempt in range(1, MAX_ATTEMPTS + 1):

@@ -1,6 +1,7 @@
 from django.urls import path, re_path
 
 from routing.api.views import (
+    CapabilitiesView,
     CorridorWeatherView,
     DemoCorridorView,
     DemoScenarioView,
@@ -12,6 +13,7 @@ from routing.api.views import (
 
 urlpatterns = [
     path("health", HealthView.as_view(), name="health"),
+    path("capabilities", CapabilitiesView.as_view(), name="capabilities"),
     path("geocode", GeocodeView.as_view(), name="geocode"),
     path("trips/plan", TripPlanView.as_view(), name="trip-plan"),
     path("demo/scenario", DemoScenarioView.as_view(), name="demo-scenario"),

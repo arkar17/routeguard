@@ -165,3 +165,21 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
     else expect(results!.y).toBeGreaterThan(map!.y + map!.height - 1) // stacked below
   })
 }
+
+test('G7: hosted demo with live providers off explains it, blocks the form and opens the demo', async ({ page, external }) => {
+  const liveCalls: string[] = []
+  page.on('request', (r) => {
+    if (/\/api\/(geocode|trips\/plan|weather\/corridor)/.test(r.url())) liveCalls.push(r.url())
+  })
+  await page.route('**/api/capabilities', (r) => r.fulfill({ json: { live_planning: false } }))
+  await page.goto('/')
+  const notice = page.getByTestId('live-unavailable')
+  await expect(notice).toContainText('Live planning is turned off on this hosted demo')
+  await expect(page.getByLabel('Origin', { exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Analyze routes' })).toBeDisabled()
+  await notice.getByRole('button', { name: 'Open Demo scenario' }).click()
+  await expect(page.getByText('Simulated Data — Demonstration Only').first()).toBeVisible()
+  await expect(page.getByText('Recommended route', { exact: false }).first()).toBeVisible()
+  expect(liveCalls).toEqual([])
+  expect(external).toEqual([])
+})

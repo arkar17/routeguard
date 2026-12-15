@@ -6,6 +6,11 @@ export interface HealthResponse {
   service: string
 }
 
+/** Response of GET /api/capabilities: whether this deployment allows live planning. */
+export interface CapabilitiesResponse {
+  live_planning: boolean
+}
+
 /** Error envelope used by every API error (docs/architecture.md §4.4). */
 export interface ApiErrorBody {
   code: string
