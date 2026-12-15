@@ -15,5 +15,5 @@ from config.settings import REST_FRAMEWORK as _BASE_REST_FRAMEWORK  # noqa: E402
 # Throttling is exercised explicitly in tests; keep it out of unrelated tests' way.
 REST_FRAMEWORK = {
     **_BASE_REST_FRAMEWORK,
-    "DEFAULT_THROTTLE_RATES": {"geocode": "1000/min", "plan": "1000/min"},
+    "DEFAULT_THROTTLE_RATES": {"geocode": "1000/min", "plan": "1000/min", "demo": "1000/min"},
 }

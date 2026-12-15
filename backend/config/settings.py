@@ -106,4 +106,4 @@ LOGGING = {
 }
 
 # Abuse protection for endpoints that spend provider quota (in-memory, per client IP).
-REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {"geocode": "60/min", "plan": "10/min"}
+REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {"geocode": "60/min", "plan": "10/min", "demo": "30/min"}

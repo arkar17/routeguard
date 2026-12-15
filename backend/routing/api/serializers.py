@@ -266,6 +266,7 @@ def serialize_plan(plan: TripPlan) -> dict:
             }
         )
     return {
+        "mode": "live",
         "trip_id": plan.trip_id,
         "origin": {
             "label": req.origin_label,

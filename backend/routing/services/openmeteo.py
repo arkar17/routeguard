@@ -39,7 +39,10 @@ TIMEOUT = httpx.Timeout(12.0, connect=4.0)
 MAX_ATTEMPTS = 2
 MAX_RETRY_AFTER_S = 2.0
 FORECAST_HORIZON = timedelta(days=15)  # provider offers ~16 days; stay inside it
-GRID_TOLERANCE_DEG = 0.5  # returned grid cell must lie near the requested point
+# Sanity bound only: the returned coordinate is the model grid cell (default best_match
+# models: ~0.1-0.25 deg grids, and Open-Meteo may pick a neighbouring cell with a better
+# elevation match). Correct mapping relies on request order + location_id, not on this.
+GRID_TOLERANCE_DEG = 0.5
 
 
 class WeatherBudgetExceeded(RuntimeError):
@@ -193,9 +196,13 @@ def _normalize_batch(payload, points) -> list[HourlySeries | None]:
     for position, obj in enumerate(objects):
         if not isinstance(obj, dict):
             continue
-        # The first object carries no location_id; later ones state their request index.
+        # Objects come back in request order; the first carries no location_id and later
+        # ones state their request index. Both must agree, otherwise the object is rejected
+        # (that location becomes Unknown) rather than re-mapped: the grid-distance check
+        # alone cannot tell apart checkpoints that are closer than a model grid cell.
         index = obj.get("location_id", 0 if position == 0 else None)
-        if not isinstance(index, int) or not 0 <= index < len(points) or out[index] is not None:
+        if index != position or isinstance(index, bool):
+            logger.warning("open-meteo location %d: order/location_id mismatch", position)
             continue
         try:
             out[index] = _normalize_location(obj, points[index])

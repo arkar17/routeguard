@@ -58,14 +58,15 @@ def test_locations_are_batched_with_bounded_size(monkeypatch):
     assert sizes == [2, 4, 4] and result.http_requests == 3 and all(result.series)
 
 
-def test_location_ids_are_used_not_response_order():
+def test_order_and_location_id_disagreement_is_rejected_not_remapped():
     def shuffled(request):
         objs = openmeteo_handler(lambda lat, lon, t: (lat, 0, 0, 0))(request).json()
         return httpx.Response(200, json=[objs[0], objs[2], objs[1]])
 
     result = client(shuffled).fetch(points(3), ETAS)
-    assert result.series[1].wind_mph[0] == pytest.approx(points(3)[1][0] / 1.609344)
-    assert result.series[2].wind_mph[0] == pytest.approx(points(3)[2][0] / 1.609344)
+    assert result.series[0] is not None
+    assert result.series[1] is None and result.series[2] is None
+    assert result.failed_locations == 2
 
 
 def test_mismatched_grid_cell_is_rejected_for_that_location_only():
@@ -161,3 +162,26 @@ def test_budget_is_enforced_before_any_request(monkeypatch):
     monkeypatch.setattr(openmeteo, "MAX_LOCATIONS_PER_TRIP", 3)
     with pytest.raises(WeatherBudgetExceeded):
         client(lambda r: pytest.fail("no request expected")).fetch(points(4), ETAS)
+
+
+def test_duplicate_or_missing_location_ids_never_reassign_forecasts():
+    def broken(request):
+        objs = openmeteo_handler(lambda lat, lon, t: (lat, 0, 0, 0))(request).json()
+        objs[1]["location_id"] = 2  # claims the third slot
+        del objs[2]["location_id"]  # third object no longer identifies itself
+        return httpx.Response(200, json=objs)
+
+    result = client(broken).fetch(points(3), ETAS)
+    # Points are 0.05 deg apart, well inside the grid tolerance, so only the order/id
+    # agreement check prevents a forecast being assigned to the wrong checkpoint.
+    assert result.series[1] is None and result.series[2] is None
+    assert result.series[0].wind_mph[0] == pytest.approx(points(3)[0][0] / 1.609344)
+
+
+def test_grid_cell_may_differ_from_requested_point_within_tolerance():
+    def snapped(request):
+        objs = openmeteo_handler()(request).json()
+        objs[0]["latitude"] += 0.2  # 0.25 deg model grid / neighbour cell selection
+        return httpx.Response(200, json=objs)
+
+    assert client(snapped).fetch(points(2), ETAS).series[0] is not None

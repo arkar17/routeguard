@@ -184,7 +184,7 @@ def recommend(routes: Sequence[RouteFacts]) -> Recommendation:
     ineligible = {k: v for k, v in ineligible.items() if v}
     if not eligible:
         reasons = sorted({reason for rs in ineligible.values() for reason in rs})
-        text = "; ".join(INELIGIBILITY_TEXT[r].lower() for r in reasons)
+        text = "; ".join(INELIGIBILITY_TEXT[r] for r in reasons)
         return Recommendation(
             status="none_eligible",
             route_id=None,

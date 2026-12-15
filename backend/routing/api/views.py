@@ -1,9 +1,13 @@
 """HTTP layer. Views stay thin: validation and serialisation only."""
 
+from datetime import UTC, datetime
+
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from routing import demo
 from routing.api.serializers import (
     GEOCODE_MAX_RESULTS,
     GeocodeQuerySerializer,
@@ -81,3 +85,45 @@ class TripPlanView(APIView):
         serializer.is_valid(raise_exception=True)  # nothing upstream happens before this
         plan = plan_trip(serializer.to_plan_request(), get_tomtom_client(), get_weather_client())
         return Response(serialize_plan(plan))
+
+
+class DemoScenarioView(APIView):
+    """Deterministic, clearly labelled demonstration through the real analysis pipeline.
+
+    Makes no routing or weather provider calls. Never used as a fallback for live planning.
+    """
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "demo"
+
+    def get(self, request):
+        name = request.query_params.get("name", "mixed-risk")
+        if name not in demo.SCENARIOS:
+            raise ValidationError({"name": [f"Choose one of: {', '.join(demo.SCENARIOS)}."]})
+        scenario = demo.SCENARIOS[name]
+        now = datetime.now(UTC)
+        plan = plan_trip(
+            demo.demo_request(name, now),
+            demo.DemoRoutingClient(),
+            demo.DemoWeatherClient(scenario["zones"], now=lambda: now),
+        )
+        body = serialize_plan(plan)
+        body["mode"] = "demo"
+        body["demo"] = {
+            "scenario": name,
+            "label": demo.DEMO_LABEL,
+            "title": scenario["title"],
+            "description": scenario["description"],
+            "available_scenarios": list(demo.SCENARIOS),
+        }
+        body["weather"].update(
+            provider="Simulated weather (demonstration only, not a forecast)",
+            provider_url=None,
+            retrieved_at=None,
+        )
+        body["disclaimer"] = (
+            f"{demo.DEMO_LABEL}. Route geometry is illustrative, not navigation guidance, and "
+            "the weather is synthetic, not a forecast. Risk, eligibility and the recommendation "
+            "are computed by the same engine as live planning."
+        )
+        return Response(body)

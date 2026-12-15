@@ -254,7 +254,7 @@ def test_checkpoint_spacing_in_response_uses_exact_mile_conversion(upstream):
 
 def test_full_analysis_returns_risk_and_recommendation(upstream):
     body = post_plan(plan_body()).json()
-    assert body["weather_status"] == "complete"
+    assert body["weather_status"] == "complete" and body["mode"] == "live"
     coords = {(c["latitude"], c["longitude"]) for r in body["routes"] for c in r["checkpoints"]}
     assert body["weather"]["unique_locations"] == len(coords)
     assert body["weather"]["http_requests"] == len(upstream["weather_calls"]) == 1
