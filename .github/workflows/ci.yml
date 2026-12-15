@@ -58,3 +58,45 @@ jobs:
         run: npm run typecheck
       - name: Production build
         run: npm run build
+
+  e2e:
+    name: Browser journeys (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: "true"
+      # No credentials and no external services: live endpoints are mocked in the page,
+      # data comes from the provider-free demo endpoint, and the basemap is a local style.
+      TOMTOM_API_KEY: ""
+      E2E_OFFLINE_BASEMAP: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Install backend (locked)
+        working-directory: backend
+        run: uv sync --locked
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend (locked)
+        working-directory: frontend
+        run: npm ci
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Browser tests
+        working-directory: frontend
+        run: npm run test:e2e
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-diagnostics
+          path: |
+            artifacts/playwright
+            artifacts/playwright-report
+          retention-days: 7

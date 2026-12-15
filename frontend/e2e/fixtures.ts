@@ -39,6 +39,24 @@ export async function corridorColors(page: Page): Promise<(string | null)[]> {
   })
 }
 
+/** CI: no dependency on the public tile service. A background-only style with empty glyphs
+ * keeps MapLibre (and every app layer drawn above the basemap) fully functional. */
+export const OFFLINE_BASEMAP = Boolean(process.env.E2E_OFFLINE_BASEMAP)
+const OFFLINE_STYLE = {
+  version: 8,
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sources: {},
+  layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#eef1f3' } }],
+}
+async function installOfflineBasemap(page: Page) {
+  await page.route('https://tiles.openfreemap.org/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.startsWith('/styles/')) return route.fulfill({ json: OFFLINE_STYLE })
+    if (path.startsWith('/fonts/')) return route.fulfill({ status: 200, contentType: 'application/x-protobuf', body: Buffer.alloc(0) })
+    return route.fulfill({ status: 404 })
+  })
+}
+
 export const test = base.extend<{ external: string[] }>({
   // Records any request leaving localhost (basemap tiles excepted) and forbids
   // unmocked live planning/geocoding, so no test can consume provider quota.
@@ -50,6 +68,7 @@ export const test = base.extend<{ external: string[] }>({
         external.push(url.hostname)
       }
     })
+    if (OFFLINE_BASEMAP) await installOfflineBasemap(page)
     await page.route('**/api/trips/plan', (r) => r.fulfill({ status: 599, body: 'unmocked live plan' }))
     await page.route('**/api/geocode**', (r) => r.fulfill({ status: 599, body: 'unmocked geocode' }))
     await page.route('**/api/weather/corridor', (r) => r.fulfill({ status: 599, body: 'unmocked corridor' }))

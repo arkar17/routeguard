@@ -232,3 +232,45 @@ test('G5-5: phone timeline is usable without horizontal overflow', async ({ page
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
   expect(external).toEqual([])
 })
+
+test('G6: raw route geometry over 5,000 points is thinned before the corridor request', async ({ page, external }) => {
+  const plan = await syntheticLivePlan(page)
+  // Densify each route to 7,000 points (as TomTom returns for Chicago–Nashville).
+  for (const route of plan.routes) {
+    const src = route.geometry.coordinates
+    const dense: [number, number][] = []
+    for (let i = 0; i < 7_000; i++) {
+      const t = (i / 6_999) * (src.length - 1)
+      const a = src[Math.floor(t)]!
+      const b = src[Math.min(Math.floor(t) + 1, src.length - 1)]!
+      const f = t - Math.floor(t)
+      dense.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f])
+    }
+    dense[6_999] = src[src.length - 1]!
+    route.geometry = { type: 'LineString', coordinates: dense }
+  }
+  const corridor = await syntheticLiveCorridor(page)
+  let body: { routes: { coordinates: [number, number][] }[] } | null = null
+  await mockGeocode(page)
+  await page.route('**/api/trips/plan', (r) => r.fulfill({ json: plan }))
+  await page.route('**/api/weather/corridor', async (r) => {
+    body = r.request().postDataJSON()
+    await r.fulfill({ json: corridor })
+  })
+  await page.goto('/')
+  await analyze(page)
+  await expect(page.getByTestId('frame-time')).toBeVisible()
+  expect(body).not.toBeNull()
+  body!.routes.forEach((r, i) => {
+    const raw = plan.routes[i]!.geometry.coordinates
+    expect(r.coordinates.length).toBeLessThanOrEqual(2_000)
+    expect(r.coordinates[0]).toEqual(raw[0])
+    expect(r.coordinates.at(-1)).toEqual(raw.at(-1))
+  })
+  // The map still draws the full authoritative geometry.
+  const drawn = await page.evaluate(() =>
+    window.__routeguardMap!.querySourceFeatures('routes').length,
+  )
+  expect(drawn).toBeGreaterThan(0)
+  expect(external).toEqual([])
+})

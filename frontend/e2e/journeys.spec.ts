@@ -1,6 +1,15 @@
 import { expect } from '@playwright/test'
 
-import { checkpointPoint, mockGeocode, pickLocation, renderedRisks, syntheticLivePlan, test, waitForMapIdle } from './fixtures'
+import {
+  checkpointPoint,
+  mockGeocode,
+  OFFLINE_BASEMAP,
+  pickLocation,
+  renderedRisks,
+  syntheticLivePlan,
+  test,
+  waitForMapIdle,
+} from './fixtures'
 
 test('A+B: live planning journey with origin-zone departure and route comparison', async ({ page, external }) => {
   void external
@@ -94,7 +103,8 @@ test('C+G: every risk level renders on the map, popups explain escalation and mi
   await page.getByRole('button', { name: /Checkpoint risk/ }).click()
   await page.getByRole('button', { name: 'Fit routes' }).click()
   expect(await page.evaluate(() => (window.__routeguardMap as unknown as { __marker?: number }).__marker)).toBe(42)
-  await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toContainText('OpenStreetMap')
+  // The offline CI basemap has no OSM data, so there is nothing to attribute there.
+  if (!OFFLINE_BASEMAP) await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toContainText('OpenStreetMap')
 })
 
 test('D: no eligible route and provider failure states', async ({ page, external }) => {
