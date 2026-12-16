@@ -45,10 +45,7 @@ class CorridorForecast:
     errors: list[str]
     warnings: list[str] = field(default_factory=list)
     timings_ms: dict[str, float] = field(default_factory=dict)
-
-    @property
-    def variable_count(self) -> int:
-        return len(HOURLY_VARIABLES)
+    variable_count: int = len(HOURLY_VARIABLES)
 
 
 def corridor_forecast(
@@ -87,6 +84,7 @@ def corridor_forecast(
             f"{missing} of {total} cell-hours have incomplete forecasts and are shown as Unknown."
         )
     return CorridorForecast(
+        variable_count=getattr(client, "variable_count", len(HOURLY_VARIABLES)),
         corridor=corridor,
         reference_at=reference,
         frame_times=frames,

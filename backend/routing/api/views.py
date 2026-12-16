@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 
+from django.conf import settings
 from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
@@ -26,10 +27,13 @@ from routing.services.timezones import timezone_for
 from routing.services.tomtom import ProviderError, TomTomClient
 from routing.services.trip_planner import plan_trip
 from routing.services.weather_analysis import PROVIDER_ATTRIBUTION
+from routing.services.weatherapi import WeatherApiClient
 
 
-def get_weather_client() -> OpenMeteoClient:
-    """Factory (patched in tests). Open-Meteo needs no API key."""
+def get_weather_client() -> OpenMeteoClient | WeatherApiClient:
+    """Factory (patched in tests): the provider chosen by ROUTEGUARD_WEATHER_PROVIDER."""
+    if settings.ROUTEGUARD_WEATHER_PROVIDER == "weatherapi":
+        return WeatherApiClient()
     return OpenMeteoClient()
 
 
@@ -216,10 +220,10 @@ class CorridorWeatherView(APIView):
         return _corridor_response(
             serializer.route_points(),
             serializer.validated_data["load_weight_lb"],
-            get_weather_client(),
+            (client := get_weather_client()),
             datetime.now(UTC),
             mode="live",
-            attribution=PROVIDER_ATTRIBUTION,
+            attribution=getattr(client, "attribution", PROVIDER_ATTRIBUTION),
         )
 
 

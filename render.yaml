@@ -18,6 +18,12 @@ services:
       # sync: false means Blueprint syncs never overwrite the Dashboard value.
       - key: TOMTOM_API_KEY
         sync: false
+      # Weather: WeatherAPI.com on the host. Open-Meteo's free API limits each IP to
+      # 10,000 calls/day, and Render's shared outbound address exhausts it (docs/deployment.md).
+      - key: ROUTEGUARD_WEATHER_PROVIDER
+        value: weatherapi
+      - key: WEATHERAPI_API_KEY
+        sync: false
       - key: DJANGO_SECRET_KEY
         generateValue: true
       # The service's onrender.com host is allowed automatically from Render's

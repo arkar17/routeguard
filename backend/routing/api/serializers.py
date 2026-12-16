@@ -13,8 +13,6 @@ from routing.domain.recommendation import CATEGORIES, INELIGIBILITY_TEXT
 from routing.domain.units import METERS_PER_MILE, REFERENCE_VEHICLE
 from routing.services.trip_planner import REQUESTED_ROUTE_COUNT, PlanRequest, TripPlan
 from routing.services.weather_analysis import (
-    PROVIDER_ATTRIBUTION,
-    PROVIDER_URL,
     CheckpointWeather,
     RouteWeather,
 )
@@ -298,8 +296,8 @@ def serialize_plan(plan: TripPlan) -> dict:
         "warnings": plan.warnings,
         "weather_status": wx.status if wx else "not_requested",
         "weather": {
-            "provider": PROVIDER_ATTRIBUTION,
-            "provider_url": PROVIDER_URL,
+            "provider": wx.provider,
+            "provider_url": wx.provider_url,
             "retrieved_at": _iso(wx.retrieved_at) if wx.retrieved_at else None,
             "forecast_window": [_iso(t) for t in wx.window] if wx.window else None,
             "unique_locations": wx.unique_locations,

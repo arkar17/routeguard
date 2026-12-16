@@ -113,8 +113,19 @@ def openmeteo_cooldown() -> ProviderCooldown:
     return _get("openmeteo_cooldown", ProviderCooldown)
 
 
+def weatherapi_budget() -> UsageBudget:
+    limits = settings.ROUTEGUARD_BUDGETS["weatherapi_requests"]
+    return _get("weatherapi", lambda: UsageBudget("weatherapi", limits))
+
+
+def weatherapi_cooldown() -> ProviderCooldown:
+    return _get("weatherapi_cooldown", ProviderCooldown)
+
+
 def upstream_slots(provider: str) -> ConcurrencyLimit:
     limit = settings.ROUTEGUARD_UPSTREAM_CONCURRENCY
+    if provider == "weatherapi":  # one request per location; measured safe at 8 parallel
+        limit = settings.ROUTEGUARD_WEATHERAPI_CONCURRENCY
     return _get(f"slots_{provider}", lambda: ConcurrencyLimit(limit, wait_s=15.0))
 
 

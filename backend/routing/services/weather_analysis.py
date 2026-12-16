@@ -52,6 +52,8 @@ class WeatherAnalysis:
     checkpoint_count: int
     http_requests: int
     warnings: list[str] = field(default_factory=list)
+    provider: str = PROVIDER_ATTRIBUTION
+    provider_url: str | None = PROVIDER_URL
 
 
 def _location_key(cp: Checkpoint) -> tuple[float, float]:
@@ -143,4 +145,6 @@ def analyse_weather(
         checkpoint_count=complete + incomplete,
         http_requests=requests,
         warnings=warnings,
+        provider=getattr(client, "attribution", PROVIDER_ATTRIBUTION),
+        provider_url=getattr(client, "attribution_url", PROVIDER_URL),
     )

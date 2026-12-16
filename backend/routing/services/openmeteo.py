@@ -84,6 +84,10 @@ def forecast_window(etas: Sequence[datetime], now: datetime) -> tuple[datetime, 
 
 
 class OpenMeteoClient:
+    attribution = "Weather data by Open-Meteo.com (CC BY 4.0)"
+    attribution_url = "https://open-meteo.com/"
+    variable_count = len(HOURLY_VARIABLES)
+
     def __init__(
         self,
         *,

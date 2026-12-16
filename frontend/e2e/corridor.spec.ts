@@ -174,7 +174,7 @@ test('G5-3: corridor failure keeps the route results and offers a retry', async 
   await analyze(page)
   const alert = page.getByRole('alert').filter({ hasText: 'Corridor weather is unavailable' })
   await expect(alert).toBeVisible()
-  await expect(alert).not.toContainText(/open-meteo|Traceback|http/i)
+  await expect(alert).not.toContainText(/open-meteo|weatherapi|Traceback|http/i)
   await expect(page.getByText('Recommended route', { exact: true })).toBeVisible()
   await expect(page.getByRole('article')).toHaveCount(3)
   fail = false

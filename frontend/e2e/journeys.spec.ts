@@ -140,7 +140,7 @@ test('E: demo mode is labelled, provider-free and can be left', async ({ page, e
   await expect(page.getByText('Simulated weather (demonstration only, not a forecast)')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Analyze routes' })).toBeHidden()
   expect(api.filter((p) => p.includes('/trips/plan') || p.includes('/geocode'))).toEqual([])
-  expect(external.filter((h) => /tomtom|open-meteo/.test(h))).toEqual([])
+  expect(external.filter((h) => /tomtom|open-meteo|weatherapi/.test(h))).toEqual([])
 
   await page.getByRole('button', { name: 'Return to live planning' }).click()
   await expect(page.getByRole('region', { name: 'Demonstration mode' })).toHaveCount(0)

@@ -119,7 +119,7 @@ export function TripPlannerPanel({
           <p className="font-semibold">Live planning is turned off on this hosted demo.</p>
           <p>
             Permission to use the routing and weather providers publicly is not yet confirmed, so
-            this server makes no TomTom or Open-Meteo requests. The Demo scenario runs the same risk
+            this server makes no routing or weather provider requests. The Demo scenario runs the same risk
             engine on clearly labelled simulated data.
           </p>
           {onOpenDemo && (
@@ -289,7 +289,7 @@ export function TripPlannerPanel({
           {isPlanning ? 'Analyzing…' : 'Analyze routes'}
         </button>
         <p id="planner-note" className="text-[11px] text-muted">
-          Live mode requests real TomTom truck routes and Open-Meteo forecasts.
+          Live mode requests real TomTom truck routes and live weather forecasts.
         </p>
       </form>
     </Panel>

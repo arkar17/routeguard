@@ -73,7 +73,7 @@ export const test = base.extend<{ external: string[] }>({
     await page.route('**/api/geocode**', (r) => r.fulfill({ status: 599, body: 'unmocked geocode' }))
     await page.route('**/api/weather/corridor', (r) => r.fulfill({ status: 599, body: 'unmocked corridor' }))
     await provide(external)
-    expect(external.filter((h) => /tomtom|open-meteo/.test(h))).toEqual([])
+    expect(external.filter((h) => /tomtom|open-meteo|weatherapi/.test(h))).toEqual([])
   },
 })
 

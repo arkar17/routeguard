@@ -54,6 +54,12 @@ if not DEBUG:
 
 # Provider credentials: server-side only, never serialised into responses.
 TOMTOM_API_KEY = os.environ.get("TOMTOM_API_KEY", "").strip()
+# Weather provider for live planning: "open_meteo" (default, no key) or "weatherapi"
+# (WeatherAPI.com; key server-side only, like the TomTom key).
+ROUTEGUARD_WEATHER_PROVIDER = os.environ.get("ROUTEGUARD_WEATHER_PROVIDER", "open_meteo").strip()
+if ROUTEGUARD_WEATHER_PROVIDER not in ("open_meteo", "weatherapi"):
+    raise ImproperlyConfigured("ROUTEGUARD_WEATHER_PROVIDER must be open_meteo or weatherapi.")
+WEATHERAPI_API_KEY = os.environ.get("WEATHERAPI_API_KEY", "").strip()
 
 INSTALLED_APPS = [
     "django.contrib.staticfiles",
@@ -173,10 +179,18 @@ ROUTEGUARD_BUDGETS = {
         3_600: env_int("ROUTEGUARD_OPENMETEO_LOCATIONS_PER_HOUR", 2_500),
         86_400: env_int("ROUTEGUARD_OPENMETEO_LOCATIONS_PER_DAY", 5_000),
     },
+    # WeatherAPI.com: one request per location. Free plan: 100,000 calls per month
+    # (about 3,200 per day); a Chicago-Nashville trip plus its corridor uses about 270.
+    "weatherapi_requests": {
+        60: env_int("ROUTEGUARD_WEATHERAPI_REQUESTS_PER_MINUTE", 600),
+        3_600: env_int("ROUTEGUARD_WEATHERAPI_REQUESTS_PER_HOUR", 1_500),
+        86_400: env_int("ROUTEGUARD_WEATHERAPI_REQUESTS_PER_DAY", 3_000),
+    },
 }
 # Live provider access. Set false to serve only the provider-free demo (fail-closed).
 ROUTEGUARD_LIVE_PROVIDERS = env_bool("ROUTEGUARD_LIVE_PROVIDERS", True)
 ROUTEGUARD_UPSTREAM_CONCURRENCY = env_int("ROUTEGUARD_UPSTREAM_CONCURRENCY", 4)
+ROUTEGUARD_WEATHERAPI_CONCURRENCY = env_int("ROUTEGUARD_WEATHERAPI_CONCURRENCY", 8)
 
 # Hard request-body ceiling (the corridor endpoint enforces a tighter 600 KB limit).
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1_000_000
