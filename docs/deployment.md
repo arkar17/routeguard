@@ -32,26 +32,31 @@ When `DJANGO_DEBUG=false`, the app refuses to start if any of these holds:
 - `DJANGO_SECRET_KEY` is shorter than 32 characters.
 - `DJANGO_ALLOWED_HOSTS` contains `*`.
 
-## Hosted mode: synthetic demo only (G7)
+## Hosted live mode (G7.1)
 
-- **Why:** permission to use TomTom and Open-Meteo for a public recruitment demo is not yet confirmed ([provider-terms.md](provider-terms.md)).
-- **How:** the Blueprint sets `ROUTEGUARD_LIVE_PROVIDERS=false`, and Render holds no TomTom key.
-- **Enforcement (fail-closed):**
-  - `/api/geocode`, `/api/trips/plan` and `/api/weather/corridor` answer `503 live_disabled` before any throttle or provider work.
-  - The TomTom and Open-Meteo clients also refuse to send.
-  - Tests: `routing/tests/test_live_mode.py` and the G7 browser test.
-- **What still works:**
-  - The UI explains the restriction and offers the labelled Demo scenario.
-  - The demo runs the real risk engine on simulated data.
-- **Enable live later:** follow [Before going live](#before-going-live-g7-checklist) below.
-- **Local development:** live planning stays enabled by default.
+- **Configuration:** the Blueprint sets `ROUTEGUARD_LIVE_PROVIDERS=true`. `TOMTOM_API_KEY` is declared with `sync: false`, so its value lives only in the Render Dashboard and Blueprint syncs never overwrite it. Budgets, throttles, the concurrency cap, the single worker and the free instance are unchanged.
+- **Adding or rotating the key:** Render Dashboard → service **routeguard** → **Environment** → **Add Environment Variable** (`TOMTOM_API_KEY`), then **Save, rebuild, and deploy**. Never put the value in `render.yaml`, `.env.example` or a commit.
+- **Switching back to synthetic-only:** set `ROUTEGUARD_LIVE_PROVIDERS` to `"false"` and redeploy. Live endpoints then answer `503 live_disabled` before any throttle or provider work, the TomTom and Open-Meteo clients refuse to send, and the UI offers the labelled Demo scenario (tests: `routing/tests/test_live_mode.py` and the G7 browser test).
+- **Verified on the host (2026-12-16, Chicago, IL → Nashville, TN, 20,000 lb, 25 mi):**
+  - TomTom geocoding: 5 results per search; the user chooses.
+  - TomTom truck routing: one request, 3 distinct routes (480, 446 and 518 mi), plan answered in about 3.9 s.
+  - Checkpoints: 21, 19 and 22 every 25 mi, with ETAs increasing to TomTom's arrival time.
+  - The browser contacted only this host and the basemap; no response contains a provider key or TomTom URL.
+  - The Demo scenario still works.
+- **Blocked on the host: Open-Meteo weather.**
+  - Every request from the Render service gets HTTP 429. The identical request from another network returns 200.
+  - Open-Meteo's free API limits each IP address and counts every location in a request. Render's free services share outbound addresses, so other tenants most likely used the allowance: RouteGuard's first request (58 locations) was already refused, and it was still refused over the following minutes.
+  - The app fails safe: checkpoints are Unknown (never Low), no route is recommended, and the corridor reports the rate limit.
+  - Since commit `8daf485` the log line `open-meteo refused: <reason>` records which limit (minutely, hourly or daily) was hit.
+  - Possible remedies, none applied: an Open-Meteo API key (paid plan), a host with its own outbound address, or fetching forecasts from the visitor's browser (an architecture change).
+- **Provider terms:** a brief check found no concrete restriction against a personal recruitment demo. The open questions in [provider-terms.md](provider-terms.md) remain unanswered, not prohibitions.
 
 ## Render (`render.yaml`)
 
 - **Fields used:** only fields documented in the Render Blueprint spec: `type`, `name`, `runtime: docker`, `plan`, `region`, `dockerfilePath`, `healthCheckPath` and `envVars` (with `sync: false` / `generateValue: true`).
 - **Secrets:** none are in the file.
   - `DJANGO_SECRET_KEY` uses `generateValue: true`. Render documents this as a random, base64-encoded 256-bit value, which passes the app's 32-character minimum.
-  - `TOMTOM_API_KEY` is not configured while live mode is off.
+  - `TOMTOM_API_KEY` is declared with `sync: false`; its value is set only in the Dashboard.
 - **Host name:** the service's `onrender.com` host comes from Render's documented `RENDER_EXTERNAL_HOSTNAME` variable and is added to `ALLOWED_HOSTS` automatically. Render's health checks send that host. `DJANGO_ALLOWED_HOSTS` is needed only for a custom domain.
 - **Render facts verified on 2026-12-15:**
 
@@ -87,14 +92,11 @@ Service `routeguard` at <https://routeguard-rhu7.onrender.com> (Docker, free pla
 
   Cold start: not captured. After 18 minutes without test traffic the first request still answered in 0.35 s, so the instance had not spun down (other visitors or an open tab may have kept it awake). Render's official warning applies: free instances spin down after 15 minutes idle, and Render warns that a free instance's first request after spin-down can take 50 seconds or more. The instance was not upgraded and no keep-alive was added.
 
-### Before going live (G7 checklist)
+### Remaining live-mode items
 
-1. **Provider permissions** ([provider-terms.md](provider-terms.md)):
-   - TomTom: written confirmation that the Evaluation-labelled key may serve a public, unauthenticated assessment demo, and the attribution and basemap conditions.
-   - Open-Meteo: confirmation (info@open-meteo.com) that a public recruitment demo is non-commercial use, or a paid plan.
-2. **Client IP.** `DJANGO_NUM_PROXIES` defaults to 0, so throttling keys on the connecting address and cannot be bypassed with a forged `X-Forwarded-For`. Render's proxy hop count is not documented. Inspect the `X-Forwarded-For` the app receives before considering `DJANGO_NUM_PROXIES=1`. With 0, every client may share the proxy's address and one throttle bucket: safe, but it may throttle sooner.
-3. **Switch on:** set `ROUTEGUARD_LIVE_PROVIDERS=true` in `render.yaml`, add `TOMTOM_API_KEY` as a secret in the Render Dashboard, and redeploy.
-4. **Verify:** re-run the hosted smoke test with live planning. Only then describe the hosted app as live.
+1. **Hosted weather:** resolve the Open-Meteo 429 on Render's shared outbound address (see [Hosted live mode](#hosted-live-mode-g71)), then re-run the hosted Chicago → Nashville trip.
+2. **Client IP.** `DJANGO_NUM_PROXIES` stays 0, so throttling keys on the connecting address and a forged `X-Forwarded-For` cannot bypass it. Render's proxy hop count is not documented. With 0, all visitors may share one throttle bucket (10 plans per minute in total): safe, but it may throttle sooner. Inspect the received `X-Forwarded-For` before considering `DJANGO_NUM_PROXIES=1`.
+3. **Provider permissions:** the open questions in [provider-terms.md](provider-terms.md) are unanswered. No concrete prohibition was found.
 
 HTTP to HTTPS is already redirected at Render's edge; `DJANGO_SECURE_SSL_REDIRECT` stays optional.
 

@@ -1,13 +1,14 @@
 # RouteGuard: Weather-Aware Truck Routing
 
-> - **Hosted demo:** <https://routeguard-rhu7.onrender.com> (synthetic demo only, see below)
+> - **Hosted app:** <https://routeguard-rhu7.onrender.com>
 > - **Source:** <https://github.com/arkar17/routeguard>
 > - **Walkthrough video (Loom):** pending
 >
-> **Hosted mode is synthetic-only.** Permission to use TomTom and Open-Meteo for a public demo is not yet confirmed, so:
-> - live geocoding, routing and weather are switched off **server-side** on the hosted app (`503 live_disabled`), and the hosted server holds no TomTom key;
-> - the page explains this and offers the **Demo scenario**: the same risk engine on clearly labelled **simulated** weather, not real forecasts;
-> - live planning with real TomTom routes and Open-Meteo forecasts works when you run the app locally with your own key (see [Local live mode](#local-live-mode)).
+> **Hosted status (2026-12-16):** live mode is switched on.
+> - **Working on the host:** TomTom location search and truck routing (three real routes, checkpoints and ETAs), and the labelled **Demo scenario**.
+> - **Not working on the host: live weather.** Open-Meteo answers the hosted server with HTTP 429 (rate limit). Its free API limits requests per IP address, and Render's free services share outbound addresses, so the allowance was most likely used up by other traffic: RouteGuard's very first request was already refused. The same requests succeed from other networks.
+> - **Effect:** hosted live trips show every checkpoint as **Unknown** (never Low), recommend no route, and explain why. The corridor heatmap reports the rate limit.
+> - **Full live planning with real forecasts** works when you run the app locally (see [Local live mode](#local-live-mode)). The Demo scenario shows every feature with clearly labelled simulated weather.
 >
 > **First visit may be slow:** the demo runs on Render's free instance, which spins down after 15 minutes without traffic. Render warns that the first request after that can be delayed by **50 seconds or more**; once awake, pages answer in well under a second.
 
@@ -15,10 +16,10 @@
 
 | Check | Result |
 |---|---|
-| Remote CI ([run 49514954594](https://github.com/arkar17/routeguard/actions/runs/49514954594), commit `ee7c9f4`) | 317 backend tests, 13 Playwright browser journeys, frontend lint, typecheck and build: all passed |
+| Remote CI ([run 49756130981](https://github.com/arkar17/routeguard/actions/runs/49756130981), commit `8daf485`) | 318 backend tests, 13 Playwright browser journeys, frontend lint, typecheck and build: all passed |
 | Hosted deployment | Render web service (Docker, free plan, Blueprint `render.yaml`), branch `main`. The served JS/CSS bundle hashes match a local build of the deployed commit |
 | Hosted smoke test (2026-12-16) | 27 of 27 checks passed on the hosted demo: demo routes, recommendation vs fastest, cargo escalation, No Travel and Unknown, no eligible route, checkpoint popups, heatmap hours 0/24/48, risk/wind/rain/snow layers, playback and opacity, desktop 1440 px and mobile 390 px, map attribution, no console errors, no TomTom or Open-Meteo requests |
-| Hosted live planning | **Not verified:** disabled until provider permissions are confirmed. Live planning has been verified only locally |
+| Hosted live planning (G7.1, Chicago → Nashville, 20,000 lb, 25 mi) | **Partly verified.** TomTom geocoding and truck routing passed: 3 distinct routes (446, 480 and 518 mi), 19–22 checkpoints each, ETAs increasing to TomTom's arrival time. Open-Meteo weather **failed on the host** (HTTP 429 for the shared Render address), so risk was Unknown and no route was recommended. Live planning with weather is verified only locally |
 
 ## 1. Overview
 
@@ -296,7 +297,7 @@ The full list is in [docs/decisions.md](docs/decisions.md). The main ones:
 - **Provider permissions for public hosting are not fully confirmed.** See [docs/provider-terms.md](docs/provider-terms.md):
   - The TomTom key is labelled Evaluation.
   - Whether a recruitment demo counts as non-commercial use of Open-Meteo is unconfirmed.
-- **The hosted app is demo-only** until provider permissions are confirmed. Live planning has been verified only locally, against the real providers. Enabling it on Render needs the steps in [docs/deployment.md](docs/deployment.md#hosted-mode-synthetic-demo-only-g7).
+- **Hosted live weather is blocked** by Open-Meteo's per-IP rate limit on Render's shared outbound addresses (see the status note at the top). Hosted routing works; full live planning with weather is verified only locally. Details: [docs/deployment.md](docs/deployment.md#hosted-live-mode-g71).
 - **Free hosting cold start:** Render's free instance spins down after 15 minutes without traffic, and Render warns that the next request can be delayed by 50 seconds or more. A cold start was not captured in G7 testing (the instance was still awake after 18 idle minutes); warm requests took about 0.25 s (most of it network round trip to Render's Oregon region). An open RouteGuard tab polls `/api/health` every 30 s, so the instance stays awake only while someone has the page open.
 - **The free instance is small:** 0.1 CPU and 512 MB.
 
