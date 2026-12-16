@@ -1,4 +1,4 @@
-# Render Blueprint (https://render.com/docs/blueprint-spec). Not applied yet (G7).
+# Render Blueprint (https://render.com/docs/blueprint-spec). Applied in G7: service "routeguard".
 # Secrets are entered in the Render Dashboard (sync: false) or generated; none live here.
 services:
   - type: web

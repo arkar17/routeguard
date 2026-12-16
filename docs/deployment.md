@@ -17,7 +17,7 @@
 
 | Path | Behaviour |
 |---|---|
-| `/` | `index.html`, `Cache-Control: no-cache` (always revalidated, so a deploy shows up immediately) |
+| `/` | `index.html`, `Cache-Control: no-cache` (always revalidated, so a deploy shows up immediately) and `X-Frame-Options: DENY` (added in G7: WhiteNoise answers before Django's clickjacking middleware) |
 | `/assets/*-<hash>.js|css` | `max-age=315360000, public, immutable`; gzip when accepted (`Vary: Accept-Encoding`) |
 | `/assets/<missing>` | 404 (never the HTML app) |
 | `/api/<unknown>` | JSON 404 `{"code":"not_found",…}` |
@@ -43,10 +43,7 @@ When `DJANGO_DEBUG=false`, the app refuses to start if any of these holds:
 - **What still works:**
   - The UI explains the restriction and offers the labelled Demo scenario.
   - The demo runs the real risk engine on simulated data.
-- **Enable live later:**
-  1. Confirm the provider permissions.
-  2. Set `ROUTEGUARD_LIVE_PROVIDERS=true` and add `TOMTOM_API_KEY` as a secret in the Render Dashboard.
-  3. Redeploy.
+- **Enable live later:** follow [Before going live](#before-going-live-g7-checklist) below.
 - **Local development:** live planning stays enabled by default.
 
 ## Render (`render.yaml`)
@@ -69,18 +66,37 @@ When `DJANGO_DEBUG=false`, the app refuses to start if any of these holds:
   | TLS | Terminated at Render's load balancer |
   | `X-Forwarded-For` | Behaviour not documented |
 
+### Hosted verification (G7, 2026-12-16)
+
+Service `routeguard` at <https://routeguard-rhu7.onrender.com> (Docker, free plan, Oregon, Blueprint-managed, auto-deploy from `main`).
+
+- **Revision:** Render reported commit `ee7c9f4` live. The served bundle hashes (`index-SGZE6YX2.js`, `index-Ct__TGLp.css`, `MapWorkspace-DEVvNgeq.js`, `MapWorkspace-Do8bDHir.css`) match a local build of that commit.
+- **HTTP:** HTTP redirects to HTTPS (301, at Render's edge). Every row of the table above behaved as described. Unknown hosts are refused at the edge (403). `/.env`, `/.git/config` and `/admin/` return 404. No traceback or key appears in any response or bundle.
+- **Headers:** `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`. API responses carried `X-Frame-Options: DENY`; `index.html` did not, which the G7 fix above corrects. Not set: HSTS and a Content-Security-Policy (left as hardening options).
+- **Live endpoints:** `/api/geocode`, `/api/trips/plan` and `/api/weather/corridor` answer `503 live_disabled` in about 0.25 s, the same as a no-op request; `/api/capabilities` reports `{"live_planning": false}`. The browser made no TomTom or Open-Meteo requests.
+- **Performance (measured from Southeast Asia; about 0.25 s is network round trip):**
+
+  | Path | gzip bytes | uncompressed | median TTFB (10 warm requests) |
+  |---|---|---|---|
+  | `/` | 354 | 569 | 253 ms |
+  | `/api/health` | 42 | 42 | 249 ms |
+  | `/api/demo/scenario` | 17,038 | 81,343 | 269 ms |
+  | `/api/demo/corridor` | 12,524 | 225,691 | 1,263 ms (server compute on 0.1 CPU) |
+  | `/assets/index-*.js` | 92,566 | 301,832 | 249 ms |
+  | `/assets/MapWorkspace-*.js` (lazy map) | 301,034 | 1,107,975 | 253 ms |
+
+  Cold start: not captured. After 18 minutes without test traffic the first request still answered in 0.35 s, so the instance had not spun down (other visitors or an open tab may have kept it awake). Render's official warning applies: free instances spin down after 15 minutes idle, and Render warns that a free instance's first request after spin-down can take 50 seconds or more. The instance was not upgraded and no keep-alive was added.
+
 ### Before going live (G7 checklist)
 
-1. Resolve the provider-permission questions in [provider-terms.md](provider-terms.md).
-2. **Client IP.** `DJANGO_NUM_PROXIES` defaults to 0, so throttling keys on the connecting address and cannot be bypassed with a forged `X-Forwarded-For`. Render's proxy hop count is not documented on the pages reviewed:
-   - Deploy once.
-   - Inspect the `X-Forwarded-For` the app receives.
-   - Only then consider `DJANGO_NUM_PROXIES=1`.
-   - Note: with 0, every client may share the proxy's address and therefore one throttle bucket. That is safe, but it may throttle sooner.
-3. Optionally enable `DJANGO_SECURE_SSL_REDIRECT=true`. The Blueprint already sets `DJANGO_SECURE_PROXY_SSL_HEADER=true`.
-4. Expect free-tier behaviour:
-   - Render documents that free services spin down after about 15 min idle and take about a minute to start.
-   - Current limits and timeouts were **not** verified in G6.
+1. **Provider permissions** ([provider-terms.md](provider-terms.md)):
+   - TomTom: written confirmation that the Evaluation-labelled key may serve a public, unauthenticated assessment demo, and the attribution and basemap conditions.
+   - Open-Meteo: confirmation (info@open-meteo.com) that a public recruitment demo is non-commercial use, or a paid plan.
+2. **Client IP.** `DJANGO_NUM_PROXIES` defaults to 0, so throttling keys on the connecting address and cannot be bypassed with a forged `X-Forwarded-For`. Render's proxy hop count is not documented. Inspect the `X-Forwarded-For` the app receives before considering `DJANGO_NUM_PROXIES=1`. With 0, every client may share the proxy's address and one throttle bucket: safe, but it may throttle sooner.
+3. **Switch on:** set `ROUTEGUARD_LIVE_PROVIDERS=true` in `render.yaml`, add `TOMTOM_API_KEY` as a secret in the Render Dashboard, and redeploy.
+4. **Verify:** re-run the hosted smoke test with live planning. Only then describe the hosted app as live.
+
+HTTP to HTTPS is already redirected at Render's edge; `DJANGO_SECURE_SSL_REDIRECT` stays optional.
 
 ## Monitoring and limits
 
