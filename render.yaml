@@ -9,12 +9,15 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     envVars:
-      # Hosted mode: synthetic demo only. Live provider endpoints refuse requests server-side
-      # until provider permission for public use is confirmed (docs/provider-terms.md).
-      # To enable live planning later: set this to "true" and add TOMTOM_API_KEY as a secret
-      # in the Render Dashboard. The key is deliberately not configured while live is off.
+      # Hosted live mode (G7.1, approved by the account owner): real TomTom routing and
+      # Open-Meteo weather. The Demo scenario stays available. Set to "false" to return to
+      # synthetic-only hosting: live endpoints then refuse requests server-side.
       - key: ROUTEGUARD_LIVE_PROVIDERS
-        value: "false"
+        value: "true"
+      # Secret: entered in the Render Dashboard (Environment tab), never in this file.
+      # sync: false means Blueprint syncs never overwrite the Dashboard value.
+      - key: TOMTOM_API_KEY
+        sync: false
       - key: DJANGO_SECRET_KEY
         generateValue: true
       # The service's onrender.com host is allowed automatically from Render's
