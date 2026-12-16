@@ -80,3 +80,18 @@ def test_render_external_hostname_is_allowed():
     )
     assert result.returncode == 0, result.stderr
     assert "routeguard-test.onrender.com" in result.stdout and "*" not in result.stdout
+
+
+def test_html_entry_point_is_revalidated_and_cannot_be_framed():
+    # WhiteNoise serves index.html before XFrameOptionsMiddleware runs (found on the G7 host).
+    from wsgiref.headers import Headers
+
+    from config.static import add_headers
+
+    for url in ("/", "/index.html"):
+        headers = Headers([])
+        add_headers(headers, "/dist/index.html", url)
+        assert headers["Cache-Control"] == "no-cache" and headers["X-Frame-Options"] == "DENY"
+    asset = Headers([])
+    add_headers(asset, "/dist/assets/index-AAAAAAAA.js", "/assets/index-AAAAAAAA.js")
+    assert "X-Frame-Options" not in asset and "Cache-Control" not in asset
