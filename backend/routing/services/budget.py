@@ -92,6 +92,27 @@ def openmeteo_budget() -> UsageBudget:
     return _get("openmeteo", lambda: UsageBudget("openmeteo", limits))
 
 
+class ProviderCooldown:
+    """Provider-wide pause after the provider says it is rate limited (HTTP 429): until
+    then no request is sent, so no budget is spent and the provider is not hammered."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._until = 0.0
+
+    def block_until(self, timestamp: float) -> None:
+        with self._lock:
+            self._until = max(self._until, timestamp)
+
+    def blocked(self, now: float) -> bool:
+        with self._lock:
+            return now < self._until
+
+
+def openmeteo_cooldown() -> ProviderCooldown:
+    return _get("openmeteo_cooldown", ProviderCooldown)
+
+
 def upstream_slots(provider: str) -> ConcurrencyLimit:
     limit = settings.ROUTEGUARD_UPSTREAM_CONCURRENCY
     return _get(f"slots_{provider}", lambda: ConcurrencyLimit(limit, wait_s=15.0))

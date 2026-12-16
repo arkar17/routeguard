@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from routing.services import openmeteo
+from routing.services.budget import openmeteo_budget
 from routing.services.openmeteo import OpenMeteoClient, WeatherBudgetExceeded, forecast_window
 from routing.tests.synthetic import openmeteo_handler
 
@@ -188,3 +189,31 @@ def test_grid_cell_may_differ_from_requested_point_within_tolerance():
         return httpx.Response(200, json=objs)
 
     assert client(snapped).fetch(points(2), ETAS).series[0] is not None
+
+
+def test_long_429_pauses_open_meteo_until_retry_after():
+    calls = {"n": 0}
+
+    def refuse(request):
+        calls["n"] += 1
+        return httpx.Response(429, headers={"Retry-After": "53282"}, json={"reason": "Daily"})
+
+    first = client(refuse).fetch(points(250), ETAS)  # 3 batches of <= 100
+    # The first batch's 429 stops the remaining batches (sequential, no extra calls).
+    assert calls["n"] == 1 and first.http_requests == 1
+    assert first.failed_locations == 250 and "weather_rate_limited" in first.errors
+    used = openmeteo_budget().used(60)
+    # A later request (e.g. the corridor) is refused locally: no call, no budget spent.
+    second = client(refuse).fetch(points(5), ETAS)
+    assert calls["n"] == 1 and second.http_requests == 0
+    assert second.errors == ["weather_rate_limited"] and openmeteo_budget().used(60) == used
+
+
+def test_cooldown_ends_after_retry_after():
+    client(lambda r: httpx.Response(429, headers={"Retry-After": "120"})).fetch(points(1), ETAS)
+    later = OpenMeteoClient(
+        transport=httpx.MockTransport(openmeteo_handler()),
+        sleep=lambda s: None,
+        now=lambda: NOW + timedelta(seconds=121),
+    )
+    assert all(later.fetch(points(2), ETAS).series)

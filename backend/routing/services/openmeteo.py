@@ -27,7 +27,7 @@ from routing.domain.weather import (
     WeatherDataError,
     convert,
 )
-from routing.services.budget import openmeteo_budget, upstream_slots
+from routing.services.budget import openmeteo_budget, openmeteo_cooldown, upstream_slots
 from routing.services.live import LIVE_DISABLED_CODE, live_enabled
 
 logger = logging.getLogger(__name__)
@@ -36,10 +36,12 @@ FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 HOURLY_VARIABLES = ("wind_speed_10m", "wind_gusts_10m", "rain", "showers", "snowfall")
 BATCH_SIZE = 100  # locations per HTTP request (GET URL stays ~2.5 KB)
 MAX_LOCATIONS_PER_TRIP = 1_200  # 3 coast-to-coast routes at 10 mi need ~900
-MAX_CONCURRENCY = 2
+MAX_CONCURRENCY = 1  # batches run one at a time, so a 429 stops the rest
 TIMEOUT = httpx.Timeout(12.0, connect=4.0)
 MAX_ATTEMPTS = 2
 MAX_RETRY_AFTER_S = 2.0
+DEFAULT_COOLDOWN_S = 60.0  # a 429 without Retry-After pauses Open-Meteo calls this long
+MAX_COOLDOWN_S = 86_400.0  # the provider's longest window (daily limit)
 FORECAST_HORIZON = timedelta(days=15)  # provider offers ~16 days; stay inside it
 # Sanity bound only: the returned coordinate is the model grid cell (default best_match
 # models: ~0.1-0.25 deg grids, and Open-Meteo may pick a neighbouring cell with a better
@@ -113,6 +115,12 @@ class OpenMeteoClient:
             result.failed_locations = len(locations)
             result.errors.append(LIVE_DISABLED_CODE)
             return result
+        # The provider already said it is rate limited: send nothing until its reset.
+        if openmeteo_cooldown().blocked(now.timestamp()):
+            logger.warning("open-meteo paused after a 429 (%d locations not sent)", len(locations))
+            result.failed_locations = len(locations)
+            result.errors.append("weather_rate_limited")
+            return result
         # Reserve every location before the first call: refuse rather than half-fetch.
         if not openmeteo_budget().try_reserve(len(locations)):
             logger.warning("open-meteo budget exhausted (%d locations refused)", len(locations))
@@ -152,6 +160,10 @@ class OpenMeteoClient:
         requests = 0
         error = None
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            # A 429 seen by an earlier batch or request stops this one before sending.
+            if openmeteo_cooldown().blocked(self._now().timestamp()):
+                error = "weather_rate_limited"
+                break
             # The first attempt was reserved by fetch(); a retry spends budget again.
             if attempt > 1 and not openmeteo_budget().try_reserve(len(points)):
                 error = "weather_budget_exhausted"
@@ -194,6 +206,10 @@ class OpenMeteoClient:
                 ):
                     self._sleep(retry_after)
                     continue
+                pause = DEFAULT_COOLDOWN_S if retry_after is None else retry_after
+                openmeteo_cooldown().block_until(
+                    self._now().timestamp() + min(max(pause, 1.0), MAX_COOLDOWN_S)
+                )
                 break
             if response.status_code >= 500:
                 error = "weather_unavailable"

@@ -18,4 +18,7 @@ graceful_timeout = 30
 keepalive = 5
 accesslog = "-"  # request paths only; provider keys never appear in inbound URLs
 errorlog = "-"
+# Gunicorn 27's control socket (for gunicornc) is unused here, and its default location
+# ($HOME/.gunicorn) does not exist for the non-root, home-less container user.
+control_socket_disable = True
 forwarded_allow_ips = os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1")

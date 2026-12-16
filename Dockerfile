@@ -26,7 +26,10 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY backend/ ./
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 # Precompressed .gz copies are served by WhiteNoise to clients that accept gzip.
+# staticfiles/ (STATIC_ROOT) stays empty: no Django-collected assets are served, but its
+# absence makes WhiteNoise warn at startup. Root-owned and read-only for the app user.
 RUN python -m whitenoise.compress /app/frontend/dist \
+    && mkdir -p /app/backend/staticfiles \
     && useradd --system --no-create-home routeguard
 USER routeguard
 EXPOSE 10000
