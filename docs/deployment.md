@@ -34,28 +34,37 @@ When `DJANGO_DEBUG=false`, the app refuses to start if any of these holds:
 
 ## Hosted live mode (G7.1)
 
-- **Configuration:** the Blueprint sets `ROUTEGUARD_LIVE_PROVIDERS=true`. `TOMTOM_API_KEY` is declared with `sync: false`, so its value lives only in the Render Dashboard and Blueprint syncs never overwrite it. Budgets, throttles, the concurrency cap, the single worker and the free instance are unchanged.
-- **Adding or rotating the key:** Render Dashboard → service **routeguard** → **Environment** → **Add Environment Variable** (`TOMTOM_API_KEY`), then **Save, rebuild, and deploy**. Never put the value in `render.yaml`, `.env.example` or a commit.
-- **Switching back to synthetic-only:** set `ROUTEGUARD_LIVE_PROVIDERS` to `"false"` and redeploy. Live endpoints then answer `503 live_disabled` before any throttle or provider work, the TomTom and Open-Meteo clients refuse to send, and the UI offers the labelled Demo scenario (tests: `routing/tests/test_live_mode.py` and the G7 browser test).
-- **Verified on the host (2026-12-16, Chicago, IL → Nashville, TN, 20,000 lb, 25 mi):**
-  - TomTom geocoding: 5 results per search; the user chooses.
-  - TomTom truck routing: one request, 3 distinct routes (480, 446 and 518 mi), plan answered in about 3.9 s.
-  - Checkpoints: 21, 19 and 22 every 25 mi, with ETAs increasing to TomTom's arrival time.
-  - The browser contacted only this host and the basemap; no response contains a provider key or TomTom URL.
-  - The Demo scenario still works.
-- **Blocked on the host: Open-Meteo weather (root cause confirmed in G7.2).**
-  - A one-off, token-gated diagnostic (since removed) sent one single-location request from the Render service: HTTP 429 in 89 ms, reason *"Daily API request limit exceeded. Please try again tomorrow."*, `Retry-After: 53282`, `x-ratelimit-limit: 10000`, `x-ratelimit-window: 86400`, `x-ratelimit-remaining: 0`.
-  - Open-Meteo's free API allows 10,000 calls per day **per IP address** (each location costs about 1 call; `x-ratelimit-cost` was 2.0 for 2 locations). Render's free services share outbound addresses, and RouteGuard's own use that day was far below 10,000, so other tenants exhausted the address. The same requests return 200 from other networks.
-  - It resets daily at 00:00 UTC, but because the address is shared it can be exhausted again on any day.
-  - The app fails safe: checkpoints are Unknown (never Low), no route is recommended, and the corridor reports the rate limit.
-- **Request handling (G7.2):**
-  - Batches of up to 100 locations run one at a time. Only the 5 required hourly variables and the hours the trip or the 49-frame corridor need are requested, and identical checkpoint locations are requested once.
-  - After a 429 with a long or missing `Retry-After`, the server sends no further Open-Meteo request (remaining batches, later trips or the corridor) until `Retry-After` has passed (60 s if absent, at most 24 h). Requests refused this way spend no budget.
-  - The log line `open-meteo refused: <reason>` records the provider's reason.
-- **Free alternatives checked:**
-  - NWS (api.weather.gov) gives rain and snow only as 6-hour totals, so hourly in/h rates would have to be invented. It does not qualify.
-  - MET Norway Locationforecast documents no separate snowfall amount (not re-tested). It does not qualify.
-  - Other options need either a provider account with a key (not tested) or forecasts fetched from each visitor's browser (an architecture change).
+- **Configuration:**
+  - The Blueprint sets `ROUTEGUARD_LIVE_PROVIDERS=true` and `ROUTEGUARD_WEATHER_PROVIDER=weatherapi`.
+  - `TOMTOM_API_KEY` and `WEATHERAPI_API_KEY` are declared with `sync: false`: their values live only in the Render Dashboard, and Blueprint syncs never overwrite them.
+  - Budgets, throttles, concurrency caps, the single worker and the free instance are unchanged.
+- **Adding or rotating a key:**
+  1. Render Dashboard → service **routeguard** → **Environment** → **Add Environment Variable** (`TOMTOM_API_KEY` or `WEATHERAPI_API_KEY`).
+  2. **Save, rebuild, and deploy**.
+  3. Never put a value in `render.yaml`, `.env.example` or a commit.
+- **Switching back to synthetic-only:** set `ROUTEGUARD_LIVE_PROVIDERS` to `"false"` and redeploy. Live endpoints then answer `503 live_disabled` before any throttle or provider work, and the provider clients refuse to send.
+- **Verified on the host (G7.3, 2026-12-16; Chicago, IL → Nashville, TN; departing Dec 17 08:00 CST; 20,000 lb; 25 mi):**
+  - **TomTom:** geocoding returned 5 results per search; one routing request returned 3 distinct routes (480, 446 and 518 mi) with 21, 19 and 22 checkpoints and increasing ETAs.
+  - **Weather:** WeatherAPI.com forecasts were complete for all 62 checkpoints (58 unique locations, 58 requests). All were Low.
+  - **Recommendation:** Route A (tied exposure; shortest drive time decides). An independent recomputation of eligibility and ranking matched.
+  - **Corridor:** 214 cells × 49 hourly frames, no Unknown cell-hours, 214 requests. Server time 7.4 s (6.6 s fetching). A cache-cold 114-cell corridor took 3.6 s to fetch.
+  - **Plan:** about 5.9 s from click to results (TomTom routing about 3 s).
+  - **Timeline:** moving the slider and switching the wind, rain and snow layers made no requests.
+  - **Browser:** contacted only this host and the basemap, and received no provider key. No console errors. The Demo scenario still works.
+- **Why WeatherAPI.com on the host:** Open-Meteo's free API allows 10,000 calls per day per IP address. A one-off diagnostic from the Render service (G7.2, since removed) got HTTP 429 *"Daily API request limit exceeded"* with 0 remaining for a single location, because Render's shared outbound address is used by other tenants. Open-Meteo stays the default for local runs.
+- **WeatherAPI.com free plan (verified with live responses):**
+  - 100,000 calls a month; one request per location; `days=3` gives 72 hourly records from local midnight, so at least 49 hours from now are always covered.
+  - Field meanings and the RouteGuard mapping are in the README (§17). Rainfall is total precipitation, an upper bound.
+  - Errors: 401 code 2006 (invalid key), 403 code 2007 (monthly quota), 400 code 1006 (no location).
+  - The burst limit header (`x-ratelimit-limit: 100`) recovered within seconds; 8 parallel requests ran at about 44 per second without refusals.
+  - The account was still on WeatherAPI.com's free trial during G7.3 (a 14-day request also succeeded). RouteGuard requests only `days=3`, the free-plan limit.
+- **Request handling:**
+  - Unique locations only, up to 8 in parallel, with a 15-minute in-process cache.
+  - Budgets: 600 per minute, 1,500 per hour and 3,000 per day, all requests reserved before the first is sent.
+  - One retry for timeouts and 5xx.
+  - A 429 or monthly-quota refusal pauses the provider until `Retry-After` (60 s, or 1 h for the quota, if absent).
+  - Open-Meteo: batches run one at a time, with the same cooldown after a 429.
+  - Neither key is ever logged.
 - **Provider terms:** a brief check found no concrete restriction against a personal recruitment demo. The open questions in [provider-terms.md](provider-terms.md) remain unanswered, not prohibitions.
 
 ## Render (`render.yaml`)
@@ -101,7 +110,7 @@ Service `routeguard` at <https://routeguard-rhu7.onrender.com> (Docker, free pla
 
 ### Remaining live-mode items
 
-1. **Hosted weather:** Open-Meteo's daily per-IP limit on Render's shared outbound address (see [Hosted live mode](#hosted-live-mode-g71)). Re-run the hosted Chicago → Nashville trip after 00:00 UTC, or choose a remedy.
+1. **Weather quota:** WeatherAPI.com's free plan allows 100,000 calls a month (a trip with its corridor uses about 270). Watch usage in the WeatherAPI.com dashboard; RouteGuard's daily budget of 3,000 keeps a month within the plan.
 2. **Client IP.** `DJANGO_NUM_PROXIES` stays 0, so throttling keys on the connecting address and a forged `X-Forwarded-For` cannot bypass it. Render's proxy hop count is not documented. With 0, all visitors may share one throttle bucket (10 plans per minute in total): safe, but it may throttle sooner. Inspect the received `X-Forwarded-For` before considering `DJANGO_NUM_PROXIES=1`.
 3. **Provider permissions:** the open questions in [provider-terms.md](provider-terms.md) are unanswered. No concrete prohibition was found.
 

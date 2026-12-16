@@ -4,11 +4,11 @@
 > - **Source:** <https://github.com/arkar17/routeguard>
 > - **Walkthrough video (Loom):** pending
 >
-> **Hosted status (2026-12-16):** live mode is switched on.
-> - **Working on the host:** TomTom location search and truck routing (three real routes, checkpoints and ETAs), and the labelled **Demo scenario**.
-> - **Not working on the host: live weather.** Open-Meteo answers the hosted server with HTTP 429 *"Daily API request limit exceeded"* (10,000 calls per day per IP address, 0 remaining). Render's free services share outbound addresses, and other tenants used up that address's daily allowance: a single-location request was refused. The same requests succeed from other networks. The allowance resets daily (00:00 UTC), but the shared address can be used up again.
-> - **Effect:** hosted live trips show every checkpoint as **Unknown** (never Low), recommend no route, and explain why. The corridor heatmap reports the rate limit.
-> - **Full live planning with real forecasts** works when you run the app locally (see [Local live mode](#local-live-mode)). The Demo scenario shows every feature with clearly labelled simulated weather.
+> **Hosted status (2026-12-16): live planning works end to end.**
+> - **Routing:** real TomTom truck routes and location search.
+> - **Weather:** real hourly forecasts from **WeatherAPI.com** at every checkpoint's ETA and across the 49-frame corridor.
+> - **Why not Open-Meteo on the host:** its free API limits each IP address to 10,000 calls a day, and Render's shared outbound address is exhausted by other tenants. Open-Meteo remains the default when you run locally.
+> - **Demo scenario:** still available, with clearly labelled simulated weather.
 >
 > **First visit may be slow:** the demo runs on Render's free instance, which spins down after 15 minutes without traffic. Render warns that the first request after that can be delayed by **50 seconds or more**; once awake, pages answer in well under a second.
 
@@ -16,10 +16,10 @@
 
 | Check | Result |
 |---|---|
-| Remote CI ([run 49761698759](https://github.com/arkar17/routeguard/actions/runs/49761698759), commit `232a6b7`) | 320 backend tests, 13 Playwright browser journeys, frontend lint, typecheck and build: all passed |
+| Remote CI ([run 49766176366](https://github.com/arkar17/routeguard/actions/runs/49766176366), commit `08ca553`) | 336 backend tests, 13 Playwright browser journeys, frontend lint, typecheck and build: all passed |
 | Hosted deployment | Render web service (Docker, free plan, Blueprint `render.yaml`), branch `main`. The served JS/CSS bundle hashes match a local build of the deployed commit |
-| Hosted smoke test (2026-12-16) | 27 of 27 checks passed on the hosted demo: demo routes, recommendation vs fastest, cargo escalation, No Travel and Unknown, no eligible route, checkpoint popups, heatmap hours 0/24/48, risk/wind/rain/snow layers, playback and opacity, desktop 1440 px and mobile 390 px, map attribution, no console errors, no TomTom or Open-Meteo requests |
-| Hosted live planning (G7.1, Chicago → Nashville, 20,000 lb, 25 mi) | **Partly verified.** TomTom geocoding and truck routing passed: 3 distinct routes (446, 480 and 518 mi), 19–22 checkpoints each, ETAs increasing to TomTom's arrival time. Open-Meteo weather **failed on the host** (HTTP 429, daily per-IP limit of Render's shared address exhausted), so risk was Unknown and no route was recommended. Live planning with weather is verified only locally |
+| Hosted smoke test (2026-12-16) | 27 of 27 checks passed on the hosted demo: demo routes, recommendation vs fastest, cargo escalation, No Travel and Unknown, no eligible route, checkpoint popups, heatmap hours 0/24/48, risk/wind/rain/snow layers, playback and opacity, desktop 1440 px and mobile 390 px, map attribution, no console errors, no provider requests from the browser |
+| Hosted live planning (G7.3, 2026-12-16: Chicago → Nashville, departing Dec 17 08:00 CST, 20,000 lb, 25 mi) | **Verified.** TomTom: 3 distinct truck routes (480, 446 and 518 mi), with 21, 19 and 22 checkpoints and increasing ETAs. WeatherAPI.com: complete forecasts for all 62 checkpoints (58 unique locations, 58 requests); every checkpoint was Low. Route A was recommended (tied exposure, shortest drive time), and an independent recomputation of the ranking matched. Corridor: 214 cells × 49 hourly frames with no Unknown cell-hours, 214 requests, 7.4 s on the server. The slider and the wind, rain and snow layers made no requests. No provider key reached the browser, and the Demo scenario still works |
 
 ## 1. Overview
 
@@ -76,8 +76,9 @@ The labelled **Demo scenario** button in the header shows every state without an
 ```
 Browser (React SPA) ── same origin ──▶ Django (Gunicorn, WhiteNoise)
                                          ├─ /api/geocode          ─▶ TomTom Search (geocode)
-                                         ├─ /api/trips/plan       ─▶ TomTom Routing (truck) ─▶ Open-Meteo
-                                         ├─ /api/weather/corridor ─▶ Open-Meteo
+                                         ├─ /api/trips/plan       ─▶ TomTom Routing (truck) ─▶ weather provider
+                                         ├─ /api/weather/corridor ─▶ weather provider
+                                         │     (Open-Meteo by default; WeatherAPI.com on the hosted app)
                                          ├─ /api/demo/*           (synthetic, no provider calls)
                                          └─ /, /assets/*          (the built React app)
 ```
@@ -97,7 +98,7 @@ More detail is in [docs/architecture.md](docs/architecture.md).
 | Frontend | React 19, TypeScript 6 (strict), Vite 8, Tailwind CSS 4, TanStack Query 5, MapLibre GL JS 6 (lazy-loaded) |
 | Serving | Gunicorn (1 worker, threads), WhiteNoise (precompressed, immutable hashed assets), Django GZip for API JSON |
 | Testing | pytest (no live calls), Playwright browser journeys (mocked providers), GitHub Actions |
-| Providers | TomTom Routing API v1 (truck) and Geocoding; Open-Meteo forecast; OpenFreeMap basemap |
+| Providers | TomTom Routing API v1 (truck) and Geocoding; Open-Meteo or WeatherAPI.com hourly forecast; OpenFreeMap basemap |
 
 ## 7. Local installation
 
@@ -129,6 +130,9 @@ Every variable is listed, without values, in [`backend/.env.example`](backend/.e
 | `ROUTEGUARD_RATE_*` | 60, 10, 60, 6 per min | Per-client limits for geocode, plan, demo and corridor |
 | `ROUTEGUARD_TOMTOM_*_PER_DAY` | route 300, geocode 80 | Server-wide daily TomTom budgets |
 | `ROUTEGUARD_OPENMETEO_LOCATIONS_PER_*` | 400/min, 2,500/h, 5,000/day | Server-wide Open-Meteo location budgets |
+| `ROUTEGUARD_WEATHER_PROVIDER` | `open_meteo` | `weatherapi` uses WeatherAPI.com (needs `WEATHERAPI_API_KEY`) |
+| `WEATHERAPI_API_KEY` | — | Server-side only. Needed only with `ROUTEGUARD_WEATHER_PROVIDER=weatherapi` |
+| `ROUTEGUARD_WEATHERAPI_REQUESTS_PER_*`, `ROUTEGUARD_WEATHERAPI_CONCURRENCY` | 600/min, 1,500/h, 3,000/day; 8 | WeatherAPI.com request budgets (one request per location) and parallel requests |
 | `ROUTEGUARD_UPSTREAM_CONCURRENCY` | `4` | Maximum simultaneous calls to each provider |
 
 ### Local live mode
@@ -138,7 +142,7 @@ Live planning is on by default locally (`ROUTEGUARD_LIVE_PROVIDERS` defaults to 
 2. Leave `ROUTEGUARD_LIVE_PROVIDERS=true` (or unset).
 3. Start the backend and frontend (§9, §10), search an origin and destination, and press **Analyze routes**.
 
-Weather comes from Open-Meteo's free API, which needs no key. Without a TomTom key, only the Demo scenario works.
+Weather comes from Open-Meteo's free API, which needs no key. To use WeatherAPI.com instead (as the hosted app does), set `ROUTEGUARD_WEATHER_PROVIDER=weatherapi` and `WEATHERAPI_API_KEY` in `backend/.env`. Without a TomTom key, only the Demo scenario works.
 
 ## 9. Start the backend
 
@@ -163,7 +167,7 @@ cd backend && uv run pytest && uv run ruff check . && uv run ruff format --check
 cd frontend && npm run lint && npm run typecheck && npm run build && npm run test:e2e
 ```
 
-- **Provider calls:** no test calls TomTom or Open-Meteo. The backend tests never load the real key, and the browser tests mock the live endpoints and blank the key.
+- **Provider calls:** no test calls TomTom, Open-Meteo or WeatherAPI.com. The backend tests never load the real keys, and the browser tests mock the live endpoints and blank the key.
 - **Browsers:**
   - Locally, the browser tests use the installed Google Chrome.
   - CI installs Playwright's Chromium with software WebGL and uses a local blank basemap (`E2E_OFFLINE_BASEMAP=1`), so it needs no external tile service.
@@ -203,7 +207,7 @@ These are the assessment's thresholds. They are compared exactly on unrounded va
 - **Checkpoint risk:** the worst of wind, rain and snow, after the cargo rules below.
 - **Missing weather:** checkpoint risk is **Unknown, never Low**.
 - **Gusts:** shown, but not classified.
-- **Units:** Open-Meteo's native units are converted exactly (1.609344 km/h per mph, 25.4 mm and 2.54 cm per inch).
+- **Units:** native units are converted exactly (1.609344 km/h per mph, 25.4 mm and 2.54 cm per inch).
 
 ## 14. Cargo escalation rules
 
@@ -246,6 +250,11 @@ The rules use the **cargo** weight you enter, not the gross vehicle weight, and 
 - **Internal clock:** everything is UTC. The display uses the trip's time zone, not the browser's.
 - **Wind:** interpolated between the hourly values either side of the ETA.
 - **Rain and snow:** taken from the hourly accumulation interval that **contains** the ETA. Open-Meteo labels an accumulation by the **end** of its hour.
+- **WeatherAPI.com mapping** (verified against live responses):
+  - `wind_mph` gives the hourly wind and `gust_mph` the gust.
+  - `precip_mm` is **total** precipitation, including snow water equivalent. RouteGuard uses it as rainfall, which is an upper bound: liquid rain alone is not provided, so rain risk is never understated.
+  - `snow_cm` is the snow depth for the hour.
+  - The provider does not document whether an hour is labelled by its start or its end, so each interval takes the larger of the two candidate hours.
 - **Coverage:** ETAs outside the forecast window are Unknown.
 
 ## 18. Corridor heatmap methodology
@@ -265,7 +274,7 @@ The rules use the **cargo** weight you enter, not the gross vehicle weight, and 
   - a cargo escalation
   - an ineligible route
   - a "no recommended route" case
-- **No provider calls:** the demo calls neither TomTom nor Open-Meteo.
+- **No provider calls:** the demo calls no routing or weather provider.
 - **Corridor storm:**
   - A simulated storm band crosses the corridor on a 30-hour cycle, so hours 0, 24 and 48 look different.
   - It stays clear of the trip window, so the demo's route risks never change.
@@ -292,18 +301,23 @@ The full list is in [docs/decisions.md](docs/decisions.md). The main ones:
   - Forecasts are uncertain.
   - Checkpoints every 10–50 mi can miss localised hazards.
   - Truck compatibility reflects TomTom's restriction data, not legal compliance.
-- **The 48-hour horizon.** The corridor covers 48 h, and live route weather covers Open-Meteo's forecast range.
+- **The 48-hour horizon.** The corridor covers 48 h. Live route weather covers Open-Meteo's forecast range, or WeatherAPI.com's free 3-day forecast (72 hours from local midnight), so departures more than about 2 days ahead show Unknown on the hosted app.
 - **Budgets are per process.** Rate limits and budgets are not distributed. They reset on restart, and multiple workers or instances would each have their own.
 - **Provider permissions for public hosting are not fully confirmed.** See [docs/provider-terms.md](docs/provider-terms.md):
   - The TomTom key is labelled Evaluation.
   - Whether a recruitment demo counts as non-commercial use of Open-Meteo is unconfirmed.
-- **Hosted live weather is blocked** by Open-Meteo's per-IP rate limit on Render's shared outbound addresses (see the status note at the top). Hosted routing works; full live planning with weather is verified only locally. Details: [docs/deployment.md](docs/deployment.md#hosted-live-mode-g71).
+- **Hosted weather uses WeatherAPI.com's free plan:**
+  - 100,000 calls a month, one per forecast location; a Chicago → Nashville trip with its corridor uses about 270.
+  - Repeat requests within 15 minutes are served from cache.
+  - Rainfall is total precipitation, as described in §17.
+  - Details: [docs/deployment.md](docs/deployment.md#hosted-live-mode-g71).
 - **Free hosting cold start:** Render's free instance spins down after 15 minutes without traffic, and Render warns that the next request can be delayed by 50 seconds or more. A cold start was not captured in G7 testing (the instance was still awake after 18 idle minutes); warm requests took about 0.25 s (most of it network round trip to Render's Oregon region). An open RouteGuard tab polls `/api/health` every 30 s, so the instance stays awake only while someone has the page open.
 - **The free instance is small:** 0.1 CPU and 512 MB.
 
 ## 22. Provider attribution
 
 - Routing and geocoding © TomTom.
-- Weather data by [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0).
+- Weather data by [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0), when Open-Meteo is the selected provider.
+- Hosted weather: Powered by [WeatherAPI.com](https://www.weatherapi.com/).
 - Basemap: OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors.
 - Time zones: tzfpy (MIT); boundary data © timezone-boundary-builder contributors (ODbL).
