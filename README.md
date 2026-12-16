@@ -6,7 +6,7 @@
 >
 > **Hosted status (2026-12-16):** live mode is switched on.
 > - **Working on the host:** TomTom location search and truck routing (three real routes, checkpoints and ETAs), and the labelled **Demo scenario**.
-> - **Not working on the host: live weather.** Open-Meteo answers the hosted server with HTTP 429 (rate limit). Its free API limits requests per IP address, and Render's free services share outbound addresses, so the allowance was most likely used up by other traffic: RouteGuard's very first request was already refused. The same requests succeed from other networks.
+> - **Not working on the host: live weather.** Open-Meteo answers the hosted server with HTTP 429 *"Daily API request limit exceeded"* (10,000 calls per day per IP address, 0 remaining). Render's free services share outbound addresses, and other tenants used up that address's daily allowance: a single-location request was refused. The same requests succeed from other networks. The allowance resets daily (00:00 UTC), but the shared address can be used up again.
 > - **Effect:** hosted live trips show every checkpoint as **Unknown** (never Low), recommend no route, and explain why. The corridor heatmap reports the rate limit.
 > - **Full live planning with real forecasts** works when you run the app locally (see [Local live mode](#local-live-mode)). The Demo scenario shows every feature with clearly labelled simulated weather.
 >
@@ -16,10 +16,10 @@
 
 | Check | Result |
 |---|---|
-| Remote CI ([run 49756130981](https://github.com/arkar17/routeguard/actions/runs/49756130981), commit `8daf485`) | 318 backend tests, 13 Playwright browser journeys, frontend lint, typecheck and build: all passed |
+| Remote CI ([run 49761698759](https://github.com/arkar17/routeguard/actions/runs/49761698759), commit `232a6b7`) | 320 backend tests, 13 Playwright browser journeys, frontend lint, typecheck and build: all passed |
 | Hosted deployment | Render web service (Docker, free plan, Blueprint `render.yaml`), branch `main`. The served JS/CSS bundle hashes match a local build of the deployed commit |
 | Hosted smoke test (2026-12-16) | 27 of 27 checks passed on the hosted demo: demo routes, recommendation vs fastest, cargo escalation, No Travel and Unknown, no eligible route, checkpoint popups, heatmap hours 0/24/48, risk/wind/rain/snow layers, playback and opacity, desktop 1440 px and mobile 390 px, map attribution, no console errors, no TomTom or Open-Meteo requests |
-| Hosted live planning (G7.1, Chicago → Nashville, 20,000 lb, 25 mi) | **Partly verified.** TomTom geocoding and truck routing passed: 3 distinct routes (446, 480 and 518 mi), 19–22 checkpoints each, ETAs increasing to TomTom's arrival time. Open-Meteo weather **failed on the host** (HTTP 429 for the shared Render address), so risk was Unknown and no route was recommended. Live planning with weather is verified only locally |
+| Hosted live planning (G7.1, Chicago → Nashville, 20,000 lb, 25 mi) | **Partly verified.** TomTom geocoding and truck routing passed: 3 distinct routes (446, 480 and 518 mi), 19–22 checkpoints each, ETAs increasing to TomTom's arrival time. Open-Meteo weather **failed on the host** (HTTP 429, daily per-IP limit of Render's shared address exhausted), so risk was Unknown and no route was recommended. Live planning with weather is verified only locally |
 
 ## 1. Overview
 

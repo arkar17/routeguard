@@ -43,12 +43,19 @@ When `DJANGO_DEBUG=false`, the app refuses to start if any of these holds:
   - Checkpoints: 21, 19 and 22 every 25 mi, with ETAs increasing to TomTom's arrival time.
   - The browser contacted only this host and the basemap; no response contains a provider key or TomTom URL.
   - The Demo scenario still works.
-- **Blocked on the host: Open-Meteo weather.**
-  - Every request from the Render service gets HTTP 429. The identical request from another network returns 200.
-  - Open-Meteo's free API limits each IP address and counts every location in a request. Render's free services share outbound addresses, so other tenants most likely used the allowance: RouteGuard's first request (58 locations) was already refused, and it was still refused over the following minutes.
+- **Blocked on the host: Open-Meteo weather (root cause confirmed in G7.2).**
+  - A one-off, token-gated diagnostic (since removed) sent one single-location request from the Render service: HTTP 429 in 89 ms, reason *"Daily API request limit exceeded. Please try again tomorrow."*, `Retry-After: 53282`, `x-ratelimit-limit: 10000`, `x-ratelimit-window: 86400`, `x-ratelimit-remaining: 0`.
+  - Open-Meteo's free API allows 10,000 calls per day **per IP address** (each location costs about 1 call; `x-ratelimit-cost` was 2.0 for 2 locations). Render's free services share outbound addresses, and RouteGuard's own use that day was far below 10,000, so other tenants exhausted the address. The same requests return 200 from other networks.
+  - It resets daily at 00:00 UTC, but because the address is shared it can be exhausted again on any day.
   - The app fails safe: checkpoints are Unknown (never Low), no route is recommended, and the corridor reports the rate limit.
-  - Since commit `8daf485` the log line `open-meteo refused: <reason>` records which limit (minutely, hourly or daily) was hit.
-  - Possible remedies, none applied: an Open-Meteo API key (paid plan), a host with its own outbound address, or fetching forecasts from the visitor's browser (an architecture change).
+- **Request handling (G7.2):**
+  - Batches of up to 100 locations run one at a time. Only the 5 required hourly variables and the hours the trip or the 49-frame corridor need are requested, and identical checkpoint locations are requested once.
+  - After a 429 with a long or missing `Retry-After`, the server sends no further Open-Meteo request (remaining batches, later trips or the corridor) until `Retry-After` has passed (60 s if absent, at most 24 h). Requests refused this way spend no budget.
+  - The log line `open-meteo refused: <reason>` records the provider's reason.
+- **Free alternatives checked:**
+  - NWS (api.weather.gov) gives rain and snow only as 6-hour totals, so hourly in/h rates would have to be invented. It does not qualify.
+  - MET Norway Locationforecast documents no separate snowfall amount (not re-tested). It does not qualify.
+  - Other options need either a provider account with a key (not tested) or forecasts fetched from each visitor's browser (an architecture change).
 - **Provider terms:** a brief check found no concrete restriction against a personal recruitment demo. The open questions in [provider-terms.md](provider-terms.md) remain unanswered, not prohibitions.
 
 ## Render (`render.yaml`)
@@ -94,7 +101,7 @@ Service `routeguard` at <https://routeguard-rhu7.onrender.com> (Docker, free pla
 
 ### Remaining live-mode items
 
-1. **Hosted weather:** resolve the Open-Meteo 429 on Render's shared outbound address (see [Hosted live mode](#hosted-live-mode-g71)), then re-run the hosted Chicago → Nashville trip.
+1. **Hosted weather:** Open-Meteo's daily per-IP limit on Render's shared outbound address (see [Hosted live mode](#hosted-live-mode-g71)). Re-run the hosted Chicago → Nashville trip after 00:00 UTC, or choose a remedy.
 2. **Client IP.** `DJANGO_NUM_PROXIES` stays 0, so throttling keys on the connecting address and a forged `X-Forwarded-For` cannot bypass it. Render's proxy hop count is not documented. With 0, all visitors may share one throttle bucket (10 plans per minute in total): safe, but it may throttle sooner. Inspect the received `X-Forwarded-For` before considering `DJANGO_NUM_PROXIES=1`.
 3. **Provider permissions:** the open questions in [provider-terms.md](provider-terms.md) are unanswered. No concrete prohibition was found.
 
