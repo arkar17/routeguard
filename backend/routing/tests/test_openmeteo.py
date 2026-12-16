@@ -125,11 +125,14 @@ def test_429_short_retry_after_is_retried_once():
     assert sleeps == [1.0] and result.http_requests == 2 and all(result.series)
 
 
-def test_429_long_retry_after_is_not_retried():
-    result = client(lambda r: httpx.Response(429, headers={"Retry-After": "60"})).fetch(
+def test_429_long_retry_after_is_not_retried(caplog):
+    body = {"error": True, "reason": "Daily API request limit exceeded."}
+    result = client(lambda r: httpx.Response(429, headers={"Retry-After": "60"}, json=body)).fetch(
         points(2), ETAS
     )
     assert result.http_requests == 1 and result.errors == ["weather_rate_limited"]
+    # The provider's reason is logged so an operator can tell which limit was hit.
+    assert "Daily API request limit exceeded." in caplog.text
 
 
 def test_timeout_is_retried_once_then_reported():

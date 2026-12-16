@@ -175,6 +175,10 @@ class OpenMeteoClient:
                 response.status_code,
                 attempt,
             )
+            if response.status_code != 200:
+                # Open-Meteo names the limit hit (minutely, hourly or daily) in "reason".
+                # Its free API takes no key, so the body holds nothing secret.
+                logger.warning("open-meteo refused: %s", _reason(response))
             if response.status_code == 200:
                 try:
                     return _normalize_batch(response.json(), points), requests, None
@@ -199,6 +203,13 @@ class OpenMeteoClient:
             error = "weather_rejected_request"  # 4xx: permanent, not retried
             break
         return [None] * len(points), requests, error
+
+
+def _reason(response: httpx.Response) -> str:
+    try:
+        return str(response.json().get("reason", ""))[:200]
+    except (ValueError, AttributeError):
+        return response.text[:200]
 
 
 def _retry_after(response: httpx.Response) -> float | None:
