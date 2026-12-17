@@ -1,9 +1,5 @@
 # RouteGuard: Weather-Aware Truck Routing
 
-> - **Hosted app:** <https://routeguard-rhu7.onrender.com>
-> - **Source:** <https://github.com/arkar17/routeguard>
-> - **Walkthrough video (Loom):** pending
->
 > **Hosted status (2026-12-16): live planning works end to end.**
 > - **Routing:** real TomTom truck routes and location search.
 > - **Weather:** real hourly forecasts from **WeatherAPI.com** at every checkpoint's ETA and across the 49-frame corridor.
